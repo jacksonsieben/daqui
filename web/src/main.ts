@@ -21,6 +21,7 @@ import {
 } from "./filters";
 import { MAX_LEVELS, explore, loadNetwork, spanVertices, type DepthLine, type ReachedStop } from "./depth";
 import { circle, type LngLat } from "./geo";
+import { MIN_TRANSFER, WALK_M_PER_MIN, exploreTimed } from "./raptor";
 import { searchPlaces, type Place } from "./search";
 import { MINUTES, PROFILES, QuotaError, isochrones, isochronesAvailable, type Profile } from "./isochrones";
 
@@ -449,13 +450,23 @@ async function update() {
   viaFrom.clear();
   if (state.levels > 1 && nearbyLines.length) {
     summaryEl.textContent = "A calcular transbordos…";
-    const res = await explore(network.feeds, nearbyLines, nearby, {
+    const common = {
       levels: state.levels,
       walk: state.walk,
       railOnly: [false, false, state.railOnly.has(2), state.railOnly.has(3)],
       modes: state.modes,
       dir: state.dir,
-    });
+    };
+    // com filtros de tempo: encaminhamento com horários (RAPTOR); sem
+    // janela, usa-se 8:00–9:00 como referência
+    const res = filtering
+      ? await exploreTimed(network.feeds, nearbyLines, nearby, {
+          ...common,
+          day: state.day,
+          window: state.window ?? [480, 540],
+          duration: state.duration,
+        })
+      : await explore(network.feeds, nearbyLines, nearby, common);
     if (token !== renderToken) return;
     depthLines = res.lines.filter((l) => l.level > 1);
     depthStops = res.stops;
@@ -471,8 +482,12 @@ async function update() {
     ? `<strong>${nearby.length}</strong> paragens · <strong>${nearbyLines.length}</strong> linhas${
         state.levels > 1 ? " diretas" : ""
       }${perLevel}${filtering ? ` <small>· ${esc(filterSummary(tf))}</small>` : ""}${
-        filtering && state.levels > 1
-          ? "<br><small>Os transbordos ainda não consideram horários: os filtros de tempo só se aplicam às diretas.</small>"
+        filtering && state.levels > 1 && !state.window
+          ? "<br><small>Transbordos calculados com saída entre 8:00 e 9:00 (sem janela horária definida).</small>"
+          : ""
+      }${
+        state.levels > 1 && state.view === "stops" && filtering
+          ? `<br><small>Cor = minutos ${state.dir === "out" ? "até lá" : "desde lá"}: ${durLegend()}</small>`
           : ""
       }`
     : state.modes.size === 0
@@ -492,9 +507,9 @@ async function update() {
     type: "FeatureCollection",
     features:
       state.view === "stops"
-        ? depthStops.map(({ feed, stop, level }) => {
+        ? depthStops.map(({ feed, stop, level, dur }) => {
             const s = feed.index.stops[stop];
-            return point(s[3], s[2], { lvl: level, color: LEVEL_COLORS[level] });
+            return point(s[3], s[2], { lvl: level, color: dur === undefined ? LEVEL_COLORS[level] : durColor(dur) });
           })
         : [],
   });
@@ -530,15 +545,15 @@ async function update() {
           ]);
           if (!coords) return;
           const f = dl.level === 2 ? [0.7, 0.7] : [0.5, 0.5];
-          features.push(
-            lineFeature(slice(coords, spanVertices(net[pi], span)), {
-              key: dl.key,
-              color: dl.line.color,
-              w: lineWeight(dl.line) * f[0],
-              o: f[1],
-              lvl: dl.level,
-            }),
-          );
+          const props = { key: dl.key, color: dl.line.color, w: lineWeight(dl.line) * f[0], o: f[1], lvl: dl.level };
+          const reach = dl.reach?.get(pi);
+          if (dl.reach) {
+            // com duração: troço percorrido fino, parte dentro do intervalo normal
+            features.push(lineFeature(slice(coords, spanVertices(net[pi], span)), { ...props, w: props.w * 0.5, o: props.o * 0.6 }));
+            if (reach) features.push(lineFeature(slice(coords, spanVertices(net[pi], reach)), props));
+          } else {
+            features.push(lineFeature(slice(coords, spanVertices(net[pi], span)), props));
+          }
         }),
       ),
     );
@@ -638,12 +653,42 @@ function readFilterInputs() {
   if (lo > hi) [lo, hi] = [hi, lo];
   state.duration = durOn.checked && hi > 0 ? [lo, hi] : null;
   renderFilters();
+  renderDepth();
   update();
 }
 
 function clockInput(min: number): string {
   const m = ((min % 1440) + 1440) % 1440;
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+const DUR_STOPS: [number, string][] = [
+  [0, "#16A34A"],
+  [20, "#EAB308"],
+  [40, "#F97316"],
+  [60, "#DC2626"],
+  [90, "#7C3AED"],
+];
+
+/** cor por duração (verde → roxo), interpolada entre DUR_STOPS */
+function durColor(d: number): string {
+  for (let i = 1; i < DUR_STOPS.length; i++) {
+    const [b, cb] = DUR_STOPS[i];
+    if (d <= b) {
+      const [a, ca] = DUR_STOPS[i - 1];
+      const t = (d - a) / (b - a);
+      const mix = (k: number) =>
+        Math.round(parseInt(ca.slice(k, k + 2), 16) * (1 - t) + parseInt(cb.slice(k, k + 2), 16) * t)
+          .toString(16)
+          .padStart(2, "0");
+      return `#${mix(1)}${mix(3)}${mix(5)}`;
+    }
+  }
+  return DUR_STOPS[DUR_STOPS.length - 1][1];
+}
+
+function durLegend(): string {
+  return DUR_STOPS.map(([m, c]) => `<span class="swatch" style="background:${c}"></span>${m}`).join(" ") + "+ min";
 }
 
 /** a linha e as linhas dos níveis anteriores que levam até ela */
@@ -668,6 +713,9 @@ function renderDepth() {
   walkInput.value = String(state.walk);
   walkValue.textContent = `${state.walk} m`;
   const active = state.levels > 1;
+  $("#depth-note").textContent = filterActive(timeFilter())
+    ? `Com horários: transbordo que chega mais cedo, a pé a ${String(WALK_M_PER_MIN * 0.06).replace(".", ",")} km/h e ${MIN_TRANSFER} min mínimo para mudar.`
+    : "Sem horários: mostra que linhas se ligam a quê. Ativa um filtro de horário ou duração para contar esperas e tempos.";
   depthEl.classList.toggle("active", active);
   if (active) depthEl.open = true;
   $("#depth-badge").textContent = active ? `${state.levels} níveis` : "";
@@ -779,10 +827,22 @@ function renderList() {
     for (const dl of group) {
       const from = dl.via && [...nearbyLines, ...depthLines].find((x) => x.key === dl.via!.from);
       const viaText = dl.via
-        ? `via ${from ? esc(from.line.id) : "?"} → ${esc(dl.via.stop)}${dl.via.walk > 20 ? ` · ${dl.via.walk} m a pé` : ""}`
+        ? `${state.dir === "in" ? "depois" : "via"} ${from ? esc(from.line.id) : "?"} ${state.dir === "in" ? "em" : "→"} ${esc(dl.via.stop)}${dl.via.walk > 20 ? ` · ${dl.via.walk} m a pé` : ""}`
         : "";
+      const when =
+        dl.boardAt === undefined
+          ? undefined
+          : state.dir === "out"
+            ? `apanha-se ~${Math.round(dl.boardAt)} min depois de sair`
+            : `sai-se dela ~${Math.round(dl.boardAt)} min antes de chegar`;
       items.push(
-        lineItem(dl.key, dl.line, dl.line.name === dl.line.id ? dl.feed.index.name : dl.line.name, `${esc(dl.feed.index.name)} · ${viaText}`),
+        lineItem(
+          dl.key,
+          dl.line,
+          dl.line.name === dl.line.id ? dl.feed.index.name : dl.line.name,
+          `${esc(dl.feed.index.name)} · ${viaText}`,
+          when,
+        ),
       );
     }
   }

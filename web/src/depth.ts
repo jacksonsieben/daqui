@@ -41,12 +41,18 @@ export interface DepthLine {
   /** padrão → [posição de embarque, última posição alcançada] (ordem do percurso) */
   spans: Map<number, [number, number]>;
   via?: Via;
+  /** com horários: troço com duração dentro do intervalo */
+  reach?: Map<number, [number, number]>;
+  /** com horários: minutos desde a saída do ponto até apanhar esta linha */
+  boardAt?: number;
 }
 
 export interface ReachedStop {
   feed: Feed;
   stop: number;
   level: number;
+  /** com horários: minutos desde a saída do ponto (ou até chegar a ele) */
+  dur?: number;
 }
 
 /** network.json: por padrão, [paragens, minutos desde a 1.ª, vértice no traçado] */

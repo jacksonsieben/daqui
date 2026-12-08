@@ -56,3 +56,6 @@ Trotinete elétrica não tem perfil próprio em nenhum motor; usa-se `cycling-el
 - [ ] Confirmar a licença de cada GTFS e documentar o texto de atribuição exigido.
 - [ ] Encontrar um GTFS atual da Transtejo/Soflusa.
 - [ ] CP: traçados pela via (OSM `railway=rail`) em vez de linhas retas entre estações.
+
+
+**CP, Linha de Cascais:** o GTFS só tem viagens até São Pedro do Estoril (Cascais, Estoril e Monte Estoril existem em `stops.txt` mas nenhuma viagem lá passa). O Daqui mostra o que o feed tem.

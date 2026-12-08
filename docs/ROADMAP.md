@@ -54,14 +54,17 @@ Estimativa: poucos MB no total, carregados por linha, como os traçados.
   as linhas que se apanham onde elas param; …), com limite (ex.: 3).
 - [x] Por nível, opção **só metro/comboio** (ex.: nível 2 só com transbordo para metro/comboio).
 - [x] Transbordo = paragens a ≤ X m a pé (ajustável, 100–800 m, 300 m por omissão)
-- [ ] Tempo de caminhada no transbordo (precisa dos horários)
+- [x] Tempo de caminhada no transbordo (4,8 km/h + 1 min para mudar)
 - [ ] Com os filtros da fase 4 isto passa a ser encaminhamento a sério: algoritmo
   tipo **RAPTOR** (rondas = níveis), a correr no browser num Web Worker sobre os
   horários compactos. Sem filtros de tempo basta uma expansão em grafo
   paragem → linha → paragem.
 - [x] Visual: linhas mais finas/esbatidas por nível **ou** paragens coloridas por nível (botão); lista agrupada por nível; realce do caminho completo
 - [x] Versão sem horários (expansão em grafo, `network.json` por operador)
-- [ ] Versão com horários (RAPTOR): transbordo que chega mais cedo, combinada com os filtros da fase 4
+- [x] Versão com horários (RAPTOR, `dep-<dia>.json`): transbordo que chega mais cedo, combinada com os filtros da fase 4; "chegar" corre sobre a rede invertida no tempo
+- [x] Vista de paragens colorida por minutos
+- [ ] Horários por viagem (hoje: partida + tempos da viagem representativa)
+- [ ] Web Worker, se a rede crescer (hoje ~0,1 s no thread principal)
 - Alternativa se o browser não chegar: OpenTripPlanner no servidor (pesado de manter).
 
 ## Ideias para depois

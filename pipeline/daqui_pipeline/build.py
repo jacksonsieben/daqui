@@ -18,6 +18,9 @@ Saída em web/public/data/:
   <feed>/network.json
     [[índices de paragens], [minutos desde a 1.ª], [vértice no traçado]] por padrão
 
+  <feed>/dep-<u|s|d>.json
+    [[partidas em minutos], ...] por padrão, para um tipo de dia
+
   <feed>/times/<line.file>.json
     { patternId: {
         "s": [[stopId, minutos desde a 1.ª paragem, índice do vértice no traçado], ...],
@@ -322,6 +325,12 @@ def build(feed_id: str) -> dict:
         keep = [k for k, sid in enumerate(ids) if sid in stop_idx]
         network.append([[stop_idx[ids[k]] for k in keep], [offs[k] for k in keep], [verts[k] for k in keep]])
     (out / "network.json").write_text(json.dumps(network, separators=(",", ":")))
+
+    # dep-<dia>.json: partidas (minutos, 1.ª paragem) de cada padrão nesse tipo
+    # de dia, pela ordem de index.patterns. Para os transbordos com horários.
+    for day in days:
+        dep = [sorted(departures.get(p[0], {}).get(day, [])) for p in patterns]
+        (out / f"dep-{day}.json").write_text(json.dumps(dep, separators=(",", ":")))
 
     size = (out / "index.json").stat().st_size / 1e6
     print(
