@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Daqui — para onde vou?</title>
-    <meta name="description" content="Linhas de transporte público que passam à volta de um ponto em Lisboa, com o percurso completo de cada uma." />
+    <meta name="description" content="Linhas de autocarro, elétrico, metro e comboio que passam à volta de um ponto em Lisboa, com o percurso completo de cada uma." />
   </head>
   <body>
     <div id="app">
@@ -19,6 +19,7 @@
             Raio <output id="radius-value">500 m</output>
           </label>
           <input id="radius" type="range" min="100" max="2000" step="50" value="500" />
+          <div id="modes" class="modes" role="group" aria-label="Modos de transporte"></div>
         </section>
 
         <section id="summary" class="summary">
@@ -28,10 +29,8 @@
         <ul id="lines" class="lines"></ul>
 
         <footer>
-          Dados:
-          <a href="https://carrismetropolitana.pt" target="_blank" rel="noopener">Carris Metropolitana / TML</a>
-          (<span id="feed-version">—</span>) ·
-          <a href="https://github.com/jacksonsieben/daqui" target="_blank" rel="noopener">código</a>
+          Dados: <span id="sources">—</span><br />
+          <a href="https://github.com/jacksonsieben/daqui" target="_blank" rel="noopener">Código (AGPL-3.0)</a>
         </footer>
       </aside>
       <main id="map"></main>

@@ -3,7 +3,8 @@
 > **Daqui, para onde vou?**
 > Escolhe um ponto em Lisboa, define um raio e vê no mapa todas as linhas de transporte público que passam por ali — com o percurso completo de cada uma — e até onde chegas de carro, bicicleta ou trotinete.
 
-**Estado:** 🚧 MVP com a Carris Metropolitana. Carris (cidade), Metro e isócronas ainda não.
+**Estado:** 🚧 em desenvolvimento — **https://daqui.jacksonsieben.com**
+Transporte público: Carris Metropolitana, Carris, Metro, Fertagus e CP. Isócronas de carro/bicicleta ainda não.
 
 ## A ideia
 
@@ -20,7 +21,7 @@ Não é um planeador de viagens de A para B (para isso há o Google, Moovit, Cit
 Por agora, apenas:
 
 - **Lisboa** (cidade)
-- **Área Metropolitana de Lisboa** servida pela Carris Metropolitana
+- **Área Metropolitana de Lisboa**: Carris Metropolitana, Fertagus e os comboios urbanos da CP
 
 ## Como funciona
 
@@ -43,7 +44,7 @@ Ver [docs/ROADMAP.md](docs/ROADMAP.md) para as fases e [DATA_SOURCES.md](DATA_SO
 Requisitos: [uv](https://docs.astral.sh/uv/) (Python ≥ 3.11) e Node ≥ 20.
 
 ```sh
-# 1. dados: descarrega o GTFS (~60 MB) e gera web/public/data/ (~4 MB)
+# 1. dados: descarrega os GTFS (~110 MB) e gera web/public/data/ (~5 MB)
 cd pipeline
 uv run daqui-fetch
 uv run daqui-build
@@ -54,7 +55,9 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-O URL guarda o estado: `#lat,lon,raio` (ex.: `#38.74180,-9.16660,500`).
+O URL guarda o estado: `#lat,lon,raio[,modos]` (ex.: `#38.74180,-9.16660,500` ou `…,500,0` só elétricos).
+
+Para acrescentar um operador, junta-o a `FEEDS` em `pipeline/daqui_pipeline/__init__.py` (com as correções que o GTFS precisar) e corre `daqui-fetch <id>` + `daqui-build`.
 
 ### Estrutura
 

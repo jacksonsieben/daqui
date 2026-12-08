@@ -6,17 +6,18 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "./style.css";
 
-import { Feed, type Line, type NearbyLine, type Stop } from "./data";
+import { MODES, Network, type Feed, type Line, type NearbyLine } from "./data";
 import { circle, type LngLat } from "./geo";
 
-// Ponto de demonstração quando não há nada no URL: Sete Rios, onde muitas
-// linhas da Carris Metropolitana terminam.
+// Ponto de demonstração quando não há nada no URL: Sete Rios, onde se cruzam
+// Metro, Fertagus, CP (Sintra), Carris e Carris Metropolitana.
 const DEFAULT = { lat: 38.7418, lon: -9.1666, r: 500 };
 
 interface State {
   lat: number;
   lon: number;
   radius: number;
+  modes: Set<number>;
   focus: string | null;
   hover: string | null;
 }
@@ -24,11 +25,20 @@ interface State {
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const radiusInput = $<HTMLInputElement>("#radius");
 const radiusValue = $<HTMLOutputElement>("#radius-value");
+const modesEl = $("#modes");
 const summaryEl = $("#summary");
 const linesEl = $<HTMLUListElement>("#lines");
 
-const state: State = { ...DEFAULT, radius: DEFAULT.r, focus: null, hover: null, ...readHash() };
-let feed: Feed;
+const state: State = {
+  lat: DEFAULT.lat,
+  lon: DEFAULT.lon,
+  radius: DEFAULT.r,
+  modes: new Set(Object.keys(MODES).map(Number)),
+  focus: null,
+  hover: null,
+  ...readHash(),
+};
+let network: Network | undefined;
 let nearbyLines: NearbyLine[] = [];
 let renderToken = 0;
 /** enquadrar o mapa nos traçados no próximo render (arranque e novo ponto) */
@@ -55,22 +65,23 @@ centerMarker.on("dragend", () => {
 });
 
 const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: "hover-popup" });
-const stopPopup = new maplibregl.Popup({ maxWidth: "280px" });
+const stopPopup = new maplibregl.Popup({ maxWidth: "300px" });
 
 // ---------------------------------------------------------------- arranque
 
 map.on("load", async () => {
   addLayers();
   try {
-    feed = await Feed.load("cm");
+    network = await Network.load();
   } catch (e) {
     summaryEl.textContent = `Erro a carregar os dados: ${(e as Error).message}`;
     return;
   }
-  $("#feed-version").textContent = feed.index.feedVersion?.slice(0, 8) ?? "?";
+  renderModes();
+  renderAttribution();
   (map.getSource("all-stops") as GeoJSONSource).setData({
     type: "FeatureCollection",
-    features: feed.index.stops.map((s) => point(s[3], s[2], { id: s[0] })),
+    features: network.feeds.flatMap((f) => f.index.stops.map((s) => point(s[3], s[2], {}))),
   });
   update();
 });
@@ -84,19 +95,19 @@ radiusInput.addEventListener("input", () => {
 map.on("click", (e) => {
   const hit = map.queryRenderedFeatures(e.point, { layers: ["near-stops"] })[0];
   if (hit) {
-    showStopPopup(hit.properties.id as string);
+    showStopPopup(hit.properties.feed as string, hit.properties.id as string);
     return;
   }
   setCenter(e.lngLat.lat, e.lngLat.lng);
 });
 
 map.on("mousemove", "routes", (e) => {
-  const lineId = e.features?.[0]?.properties.line as string | undefined;
-  if (!lineId) return;
+  const key = e.features?.[0]?.properties.key as string | undefined;
+  if (!key) return;
   map.getCanvas().style.cursor = "pointer";
-  setHover(lineId);
-  const line = nearbyLines.find((n) => n.line.id === lineId)?.line;
-  if (line) hoverPopup.setLngLat(e.lngLat).setHTML(lineLabel(line)).addTo(map);
+  setHover(key);
+  const n = nearbyLines.find((l) => l.key === key);
+  if (n) hoverPopup.setLngLat(e.lngLat).setHTML(`${badge(n.line)} ${esc(n.line.name)}`).addTo(map);
 });
 map.on("mouseleave", "routes", () => {
   map.getCanvas().style.cursor = "";
@@ -112,6 +123,8 @@ window.addEventListener("hashchange", () => {
   Object.assign(state, h);
   radiusInput.value = String(state.radius);
   centerMarker.setLngLat([state.lon, state.lat]);
+  fitNext = true;
+  renderModes();
   update();
 });
 
@@ -127,30 +140,43 @@ function setCenter(lat: number, lon: number) {
   update();
 }
 
-function setFocus(lineId: string | null) {
-  state.focus = state.focus === lineId ? null : lineId;
+function setFocus(key: string | null) {
+  state.focus = state.focus === key ? null : key;
   applyLineStyles();
   renderList();
   if (state.focus) fitLine(state.focus);
 }
 
-function setHover(lineId: string | null) {
-  if (state.hover === lineId) return;
-  state.hover = lineId;
+function setHover(key: string | null) {
+  if (state.hover === key) return;
+  state.hover = key;
   applyLineStyles();
   for (const li of linesEl.children) {
-    li.classList.toggle("hover", (li as HTMLElement).dataset.line === lineId);
+    li.classList.toggle("hover", (li as HTMLElement).dataset.key === key);
   }
 }
 
+function toggleMode(mode: number) {
+  if (state.modes.has(mode)) state.modes.delete(mode);
+  else state.modes.add(mode);
+  renderModes();
+  update();
+}
+
+/** #lat,lon,raio[,modos] — modos só quando não são todos, ex. "13" = metro + autocarro */
 function readHash(): Partial<State> | null {
-  const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)(?:,(\d+))?/);
+  const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)(?:,(\d+))?(?:,(\d+))?/);
   if (!m) return null;
-  return { lat: Number(m[1]), lon: Number(m[2]), radius: m[3] ? Number(m[3]) : DEFAULT.r };
+  const h: Partial<State> = { lat: Number(m[1]), lon: Number(m[2]), radius: m[3] ? Number(m[3]) : DEFAULT.r };
+  h.modes = m[4] ? new Set([...m[4]].map(Number)) : new Set(Object.keys(MODES).map(Number));
+  return h;
 }
 
 function writeHash() {
-  const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}`;
+  const available = network?.modes() ?? [];
+  const all = available.every((m) => state.modes.has(m));
+  const modes = all ? "" : `,${[...state.modes].filter((m) => available.includes(m)).sort().join("")}`;
+  const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}${modes}`;
   if (location.hash !== h) history.replaceState(null, "", h);
 }
 
@@ -158,49 +184,130 @@ function writeHash() {
 
 async function update() {
   radiusValue.textContent = formatDistance(state.radius);
-  writeHash();
   (map.getSource("radius") as GeoJSONSource | undefined)?.setData({
     type: "Feature",
     properties: {},
     geometry: { type: "Polygon", coordinates: [circle(state.lat, state.lon, state.radius)] },
   });
-  if (!feed) return;
+  if (!network) return;
+  writeHash();
 
-  const nearby = feed.stopsWithin(state.lat, state.lon, state.radius);
-  nearbyLines = feed.linesAt(nearby);
-  if (state.focus && !nearbyLines.some((n) => n.line.id === state.focus)) state.focus = null;
+  const nearby = network.stopsWithin(state.lat, state.lon, state.radius, state.modes);
+  nearbyLines = network.linesAt(nearby, state.modes);
+  if (state.focus && !nearbyLines.some((n) => n.key === state.focus)) state.focus = null;
 
   (map.getSource("near-stops") as GeoJSONSource).setData({
     type: "FeatureCollection",
-    features: nearby.map(({ stop }) => point(stop[3], stop[2], { id: stop[0], name: stop[1] })),
+    features: nearby.map(({ feed, stop }) => point(stop[3], stop[2], { feed: feed.id, id: stop[0] })),
   });
 
   summaryEl.innerHTML = nearby.length
     ? `<strong>${nearby.length}</strong> paragens · <strong>${nearbyLines.length}</strong> linhas`
-    : `Nenhuma paragem da Carris Metropolitana neste raio.<br><small>Aumenta o raio ou escolhe outro ponto. A Carris (cidade de Lisboa) e o Metro ainda não estão incluídos.</small>`;
+    : state.modes.size === 0
+      ? "Escolhe pelo menos um modo de transporte."
+      : "Nenhuma paragem neste raio.<br><small>Aumenta o raio ou escolhe outro ponto.</small>";
   renderList();
 
   // traçados: carregados por linha, só quando precisos
   const token = ++renderToken;
   const features: GeoJSON.Feature[] = [];
   await Promise.all(
-    nearbyLines.flatMap(({ line, patterns }) =>
+    nearbyLines.flatMap(({ key, feed, line, patterns }) =>
       patterns.map(async ([patternId]) => {
         const coords = await feed.shape(line, patternId);
-        if (coords) features.push(lineFeature(coords, { line: line.id, color: line.color }));
+        if (coords) features.push(lineFeature(coords, { key, color: line.color, w: lineWeight(line) }));
       }),
     ),
   );
   if (token !== renderToken) return; // chegou um update mais recente entretanto
-  // as linhas mais próximas ficam por cima
-  const rank = new Map(nearbyLines.map((n, i) => [n.line.id, i]));
-  features.sort((a, b) => rank.get(b.properties!.line)! - rank.get(a.properties!.line)!);
+  // as linhas do topo da lista ficam por cima no mapa
+  const rank = new Map(nearbyLines.map((n, i) => [n.key, i]));
+  features.sort((a, b) => rank.get(b.properties!.key)! - rank.get(a.properties!.key)!);
   (map.getSource("routes") as GeoJSONSource).setData({ type: "FeatureCollection", features });
   applyLineStyles();
   if (fitNext && features.length) {
     fitNext = false;
     fitFeatures(features);
   }
+}
+
+function renderModes() {
+  if (!network) return;
+  modesEl.replaceChildren(
+    ...network.modes().map((m) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = MODES[m];
+      b.className = "chip";
+      b.setAttribute("aria-pressed", String(state.modes.has(m)));
+      b.addEventListener("click", () => toggleMode(m));
+      return b;
+    }),
+  );
+}
+
+function renderList() {
+  linesEl.replaceChildren(
+    ...nearbyLines.map(({ key, feed, line, patterns, nearest }) => {
+      const li = document.createElement("li");
+      li.dataset.key = key;
+      li.classList.toggle("focus", state.focus === key);
+      li.classList.toggle("dim", !!state.focus && state.focus !== key);
+      const heads = [...new Set(patterns.map((p) => p[2]).filter(Boolean))];
+      const name = line.name === line.id ? feed.index.name : line.name;
+      li.innerHTML = `
+        ${badge(line)}
+        <div class="info">
+          <div class="name">${esc(name)}</div>
+          <div class="meta">${esc(feed.index.name)} · a ${formatDistance(nearest)}${
+            heads.length ? ` · ${heads.map((h) => `→ ${esc(h)}`).join(" · ")}` : ""
+          }</div>
+        </div>`;
+      li.addEventListener("click", () => setFocus(key));
+      li.addEventListener("mouseenter", () => setHover(key));
+      li.addEventListener("mouseleave", () => setHover(null));
+      return li;
+    }),
+  );
+}
+
+function renderAttribution() {
+  if (!network) return;
+  $("#sources").innerHTML = network.feeds
+    .map((f) => {
+      const v = f.index.feedVersion ? ` <span class="v">${esc(f.index.feedVersion.slice(0, 8))}</span>` : "";
+      const name = esc(f.index.attribution);
+      return f.index.website
+        ? `<a href="${esc(f.index.website)}" target="_blank" rel="noopener">${name}</a>${v}`
+        : `${name}${v}`;
+    })
+    .join(" · ");
+  if (network.failed.length) {
+    $("#sources").insertAdjacentHTML("beforeend", `<br>Falhou: ${esc(network.failed.join(", "))}`);
+  }
+}
+
+function applyLineStyles() {
+  if (!map.getLayer("routes")) return;
+  const { focus, hover } = state;
+  map.setPaintProperty(
+    "routes",
+    "line-opacity",
+    focus
+      ? ["case", ["==", ["get", "key"], focus], 1, 0.12]
+      : hover
+        ? ["case", ["==", ["get", "key"], hover], 1, 0.35]
+        : 0.85,
+  );
+  map.setPaintProperty("routes-casing", "line-opacity", focus || hover ? 0.3 : 0.9);
+  map.setFilter("routes-hl", ["==", ["get", "key"], hover ?? focus ?? ""]);
+}
+
+function fitLine(key: string) {
+  const src = map.getSource("routes") as GeoJSONSource;
+  void src.getData().then((data) =>
+    fitFeatures((data as GeoJSON.FeatureCollection).features.filter((f) => f.properties?.key === key)),
+  );
 }
 
 function fitFeatures(features: GeoJSON.Feature[]) {
@@ -211,56 +318,17 @@ function fitFeatures(features: GeoJSON.Feature[]) {
   if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
 }
 
-function renderList() {
-  linesEl.replaceChildren(
-    ...nearbyLines.map(({ line, patterns, nearest }) => {
-      const li = document.createElement("li");
-      li.dataset.line = line.id;
-      li.classList.toggle("focus", state.focus === line.id);
-      li.classList.toggle("dim", !!state.focus && state.focus !== line.id);
-      const heads = [...new Set(patterns.map((p) => p[2]).filter(Boolean))];
-      li.innerHTML = `
-        ${badge(line)}
-        <div class="info">
-          <div class="name">${esc(line.name)}</div>
-          <div class="meta">a ${formatDistance(nearest)}${heads.length ? ` · ${heads.map((h) => `→ ${esc(h)}`).join(" · ")}` : ""}</div>
-        </div>`;
-      li.addEventListener("click", () => setFocus(line.id));
-      li.addEventListener("mouseenter", () => setHover(line.id));
-      li.addEventListener("mouseleave", () => setHover(null));
-      return li;
-    }),
-  );
-}
-
-function applyLineStyles() {
-  if (!map.getLayer("routes")) return;
-  const { focus, hover } = state;
-  map.setPaintProperty(
-    "routes",
-    "line-opacity",
-    focus ? ["case", ["==", ["get", "line"], focus], 1, 0.12] : hover ? ["case", ["==", ["get", "line"], hover], 1, 0.35] : 0.85,
-  );
-  map.setPaintProperty("routes-casing", "line-opacity", focus || hover ? 0.3 : 0.9);
-  map.setFilter("routes-hl", ["==", ["get", "line"], hover ?? focus ?? ""]);
-}
-
-function fitLine(lineId: string) {
-  const src = map.getSource("routes") as GeoJSONSource;
-  void src.getData().then((data) =>
-    fitFeatures((data as GeoJSON.FeatureCollection).features.filter((f) => f.properties?.line === lineId)),
-  );
-}
-
-function showStopPopup(stopId: string) {
-  const stop = feed.index.stops.find((s) => s[0] === stopId) as Stop;
+function showStopPopup(feedId: string, stopId: string) {
+  const feed = network?.feed(feedId) as Feed;
+  const stop = feed.index.stops.find((s) => s[0] === stopId)!;
   const lines = feed
     .linesOfStop(stop)
+    .filter((l) => state.modes.has(l.type))
     .sort((a, b) => a.id.localeCompare(b.id, "pt", { numeric: true }));
   stopPopup
     .setLngLat([stop[3], stop[2]])
     .setHTML(
-      `<div class="stop-popup"><strong>${esc(stop[1])}</strong><small>#${esc(stop[0])}</small>
+      `<div class="stop-popup"><strong>${esc(stop[1])}</strong><small>${esc(feed.index.name)} · #${esc(stop[0])}</small>
        <div class="badges">${lines.map(badge).join("")}</div></div>`,
     )
     .addTo(map);
@@ -271,6 +339,17 @@ function addLayers() {
   for (const id of ["radius", "all-stops", "near-stops", "routes"]) {
     map.addSource(id, { type: "geojson", data: empty });
   }
+
+  // largura das linhas: base × peso do modo (metro/comboio mais grossos)
+  const width = (lo: number, hi: number): maplibregl.ExpressionSpecification => [
+    "interpolate",
+    ["linear"],
+    ["zoom"],
+    10,
+    ["*", lo, ["get", "w"]],
+    15,
+    ["*", hi, ["get", "w"]],
+  ];
 
   map.addLayer({
     id: "radius-fill",
@@ -296,28 +375,22 @@ function addLayers() {
     type: "line",
     source: "routes",
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#fff", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 15, 7] },
+    paint: { "line-color": "#fff", "line-width": width(3, 7) },
   });
   map.addLayer({
     id: "routes",
     type: "line",
     source: "routes",
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: {
-      "line-color": ["get", "color"],
-      "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 15, 4],
-    },
+    paint: { "line-color": ["get", "color"], "line-width": width(1.5, 4) },
   });
   map.addLayer({
     id: "routes-hl",
     type: "line",
     source: "routes",
-    filter: ["==", ["get", "line"], ""],
+    filter: ["==", ["get", "key"], ""],
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: {
-      "line-color": ["get", "color"],
-      "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 15, 8],
-    },
+    paint: { "line-color": ["get", "color"], "line-width": width(4, 8) },
   });
   map.addLayer({
     id: "near-stops",
@@ -337,6 +410,10 @@ function addLayers() {
 
 // ---------------------------------------------------------------- utilitários
 
+function lineWeight(line: Line): number {
+  return line.type === 1 || line.type === 2 ? 1.8 : 1;
+}
+
 function point(lon: number, lat: number, properties: Record<string, unknown>): GeoJSON.Feature {
   return { type: "Feature", properties, geometry: { type: "Point", coordinates: [lon, lat] } };
 }
@@ -347,10 +424,6 @@ function lineFeature(coordinates: LngLat[], properties: Record<string, unknown>)
 
 function badge(line: Line): string {
   return `<span class="badge" style="background:${line.color};color:${line.textColor}">${esc(line.id)}</span>`;
-}
-
-function lineLabel(line: Line): string {
-  return `${badge(line)} ${esc(line.name)}`;
 }
 
 function formatDistance(m: number): string {

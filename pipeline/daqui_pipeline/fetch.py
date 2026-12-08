@@ -31,8 +31,18 @@ def fetch(feed_id: str) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("feeds", nargs="*", default=list(FEEDS), help="feeds a descarregar")
-    for feed_id in p.parse_args().feeds:
-        fetch(feed_id)
+    feeds = p.parse_args().feeds
+    failed = []
+    for feed_id in feeds:
+        try:
+            fetch(feed_id)
+        except Exception as e:  # um operador em baixo não impede os outros
+            print(f"[{feed_id}] ERRO: {e}")
+            failed.append(feed_id)
+    if failed:
+        print(f"falharam: {', '.join(failed)}")
+    if len(failed) == len(feeds):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

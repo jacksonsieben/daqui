@@ -10,13 +10,17 @@
 - [x] Script `build` que gera `index.json` (linhas, padrões, paragens → padrões) e `shapes/<linha>.json` (traçados simplificados, polyline)
 - [x] Página com mapa: clicar → círculo com raio ajustável → paragens no raio → linhas desenhadas
 - [x] Lista lateral das linhas encontradas; passar o rato realça a linha no mapa
-- [ ] Publicação estática (GitHub Pages) — workflow pronto, falta ativar Pages no repositório
+- [x] Publicação estática: https://daqui.jacksonsieben.com (GitHub Pages)
+- [x] Estado no URL (`#lat,lon,raio[,modos]`)
 
 ## Fase 2 — Mais operadores
-- [ ] **Carris (autocarros e elétricos de Lisboa)** — prioridade: no centro de Lisboa a CM quase não tem paragens
-- [ ] Metro de Lisboa
-- [ ] CP, Fertagus, Transtejo/Soflusa
-- [ ] Filtro por modo (autocarro, elétrico, metro, comboio, barco)
+- [x] Carris (autocarros, elétricos e ascensores de Lisboa)
+- [x] Metro de Lisboa
+- [x] CP (urbanos de Lisboa) e Fertagus
+- [ ] Transtejo/Soflusa — sem GTFS oficial encontrado
+- [x] Filtro por modo (metro, comboio, elétrico, ascensor, autocarro)
+- [ ] CP: traçado pela via em vez de linhas retas entre estações
+- [ ] Juntar paragens de operadores diferentes no mesmo local (ex.: estação Sete Rios)
 
 ## Fase 3 — Carro, bicicleta, trotinete
 - [ ] Isócronas OpenRouteService (10/20/30 min) por modo

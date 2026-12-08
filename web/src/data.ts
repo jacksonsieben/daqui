@@ -6,6 +6,7 @@ export interface Line {
   name: string;
   color: string;
   textColor: string;
+  /** tipo GTFS base: 0 elétrico, 1 metro, 2 comboio, 3 autocarro, 4 barco, 7 ascensor */
   type: number;
 }
 
@@ -19,6 +20,7 @@ export interface FeedIndex {
   feed: string;
   name: string;
   attribution: string;
+  website: string | null;
   feedVersion: string | null;
   generatedAt: string;
   lines: Line[];
@@ -27,18 +29,33 @@ export interface FeedIndex {
 }
 
 export interface NearbyStop {
+  feed: Feed;
   stop: Stop;
   distance: number;
 }
 
 export interface NearbyLine {
+  /** único entre operadores: "<feed>/<linha>" */
+  key: string;
+  feed: Feed;
   line: Line;
   /** padrões (sentidos/variantes) desta linha que param dentro do raio */
   patterns: Pattern[];
   /** distância da paragem mais próxima desta linha */
   nearest: number;
-  stops: number;
 }
+
+export const MODES: Record<number, string> = {
+  0: "Elétrico",
+  1: "Metro",
+  2: "Comboio",
+  3: "Autocarro",
+  4: "Barco",
+  7: "Ascensor",
+};
+
+/** ordem de apresentação: modos pesados primeiro */
+export const MODE_ORDER = [1, 2, 0, 7, 3, 4];
 
 const base = import.meta.env.BASE_URL;
 
@@ -47,10 +64,22 @@ export class Feed {
 
   private constructor(public readonly index: FeedIndex) {}
 
+  get id() {
+    return this.index.feed;
+  }
+
   static async load(feedId: string): Promise<Feed> {
     const res = await fetch(`${base}data/${feedId}/index.json`);
-    if (!res.ok) throw new Error(`Falha a carregar ${feedId}: ${res.status}`);
+    if (!res.ok) throw new Error(`${feedId}: HTTP ${res.status}`);
     return new Feed(await res.json());
+  }
+
+  lineKey(line: Line): string {
+    return `${this.id}/${line.id}`;
+  }
+
+  stopModes(stop: Stop): Set<number> {
+    return new Set(stop[4].map((pi) => this.index.lines[this.index.patterns[pi][1]].type));
   }
 
   stopsWithin(lat: number, lon: number, radius: number): NearbyStop[] {
@@ -61,30 +90,9 @@ export class Feed {
     for (const stop of this.index.stops) {
       if (Math.abs(stop[2] - lat) > dLat || Math.abs(stop[3] - lon) > dLon) continue;
       const d = distance(lat, lon, stop[2], stop[3]);
-      if (d <= radius) out.push({ stop, distance: d });
+      if (d <= radius) out.push({ feed: this, stop, distance: d });
     }
-    return out.sort((a, b) => a.distance - b.distance);
-  }
-
-  linesAt(nearby: NearbyStop[]): NearbyLine[] {
-    const byLine = new Map<number, NearbyLine>();
-    for (const { stop, distance: d } of nearby) {
-      for (const pi of stop[4]) {
-        const pattern = this.index.patterns[pi];
-        const li = pattern[1];
-        let entry = byLine.get(li);
-        if (!entry) {
-          entry = { line: this.index.lines[li], patterns: [], nearest: d, stops: 0 };
-          byLine.set(li, entry);
-        }
-        if (!entry.patterns.includes(pattern)) entry.patterns.push(pattern);
-        entry.nearest = Math.min(entry.nearest, d);
-        entry.stops++;
-      }
-    }
-    return [...byLine.values()].sort(
-      (a, b) => a.nearest - b.nearest || a.line.id.localeCompare(b.line.id, "pt", { numeric: true }),
-    );
+    return out;
   }
 
   linesOfStop(stop: Stop): Line[] {
@@ -96,10 +104,78 @@ export class Feed {
   async shape(line: Line, patternId: string): Promise<LngLat[] | null> {
     let p = this.shapeCache.get(line.file);
     if (!p) {
-      p = fetch(`${base}data/${this.index.feed}/shapes/${line.file}.json`).then((r) => r.json());
+      p = fetch(`${base}data/${this.id}/shapes/${line.file}.json`).then((r) => r.json());
       this.shapeCache.set(line.file, p);
     }
     const encoded = (await p)[patternId];
     return encoded ? decodePolyline(encoded) : null;
+  }
+}
+
+/** Todos os operadores carregados, vistos como uma só rede. */
+export class Network {
+  private constructor(
+    public readonly feeds: Feed[],
+    public readonly failed: string[],
+  ) {}
+
+  static async load(): Promise<Network> {
+    const res = await fetch(`${base}data/feeds.json`);
+    if (!res.ok) throw new Error(`feeds.json: HTTP ${res.status}`);
+    const ids: string[] = await res.json();
+    const results = await Promise.allSettled(ids.map((id) => Feed.load(id)));
+    const feeds: Feed[] = [];
+    const failed: string[] = [];
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") feeds.push(r.value);
+      else {
+        failed.push(ids[i]);
+        console.error(r.reason);
+      }
+    });
+    return new Network(feeds, failed);
+  }
+
+  /** modos presentes nos dados, na ordem de MODES */
+  modes(): number[] {
+    const present = new Set(this.feeds.flatMap((f) => f.index.lines.map((l) => l.type)));
+    return MODE_ORDER.filter((m) => present.has(m));
+  }
+
+  stopsWithin(lat: number, lon: number, radius: number, modes: Set<number>): NearbyStop[] {
+    return this.feeds
+      .flatMap((f) => f.stopsWithin(lat, lon, radius))
+      .filter(({ feed, stop }) => [...feed.stopModes(stop)].some((m) => modes.has(m)))
+      .sort((a, b) => a.distance - b.distance);
+  }
+
+  linesAt(nearby: NearbyStop[], modes: Set<number>): NearbyLine[] {
+    const byKey = new Map<string, NearbyLine>();
+    for (const { feed, stop, distance: d } of nearby) {
+      for (const pi of stop[4]) {
+        const pattern = feed.index.patterns[pi];
+        const line = feed.index.lines[pattern[1]];
+        if (!modes.has(line.type)) continue;
+        const key = feed.lineKey(line);
+        let entry = byKey.get(key);
+        if (!entry) {
+          entry = { key, feed, line, patterns: [], nearest: d };
+          byKey.set(key, entry);
+        }
+        if (!entry.patterns.includes(pattern)) entry.patterns.push(pattern);
+        entry.nearest = Math.min(entry.nearest, d);
+      }
+    }
+    return [...byKey.values()].sort(
+      (a, b) =>
+        // modos pesados primeiro (metro, comboio), depois por distância
+        MODE_ORDER.indexOf(a.line.type) - MODE_ORDER.indexOf(b.line.type) ||
+        a.nearest - b.nearest ||
+        a.line.id.localeCompare(b.line.id, "pt", { numeric: true }),
+    );
+  }
+
+  feed(id: string): Feed | undefined {
+    return this.feeds.find((f) => f.id === id);
   }
 }
