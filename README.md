@@ -3,7 +3,7 @@
 > **Daqui, para onde vou?**
 > Escolhe um ponto em Lisboa, define um raio e vê no mapa todas as linhas de transporte público que passam por ali — com o percurso completo de cada uma — e até onde chegas de carro, bicicleta ou trotinete.
 
-**Estado:** 🚧 início do projeto, ainda sem código utilizável.
+**Estado:** 🚧 MVP com a Carris Metropolitana. Carris (cidade), Metro e isócronas ainda não.
 
 ## A ideia
 
@@ -22,7 +22,7 @@ Por agora, apenas:
 - **Lisboa** (cidade)
 - **Área Metropolitana de Lisboa** servida pela Carris Metropolitana
 
-## Como funciona (planeado)
+## Como funciona
 
 ```
 GTFS oficiais ──► pré-processamento ──► GeoJSON compacto ──► mapa no browser
@@ -37,6 +37,34 @@ OpenRouteService (isócronas carro/bicicleta) ───────────�
 - `shapes.txt` → o traçado real de cada linha
 
 Ver [docs/ROADMAP.md](docs/ROADMAP.md) para as fases e [DATA_SOURCES.md](DATA_SOURCES.md) para as fontes de dados.
+
+## Desenvolvimento
+
+Requisitos: [uv](https://docs.astral.sh/uv/) (Python ≥ 3.11) e Node ≥ 20.
+
+```sh
+# 1. dados: descarrega o GTFS (~60 MB) e gera web/public/data/ (~4 MB)
+cd pipeline
+uv run daqui-fetch
+uv run daqui-build
+
+# 2. frontend
+cd ../web
+npm install
+npm run dev        # http://localhost:5173
+```
+
+O URL guarda o estado: `#lat,lon,raio` (ex.: `#38.74180,-9.16660,500`).
+
+### Estrutura
+
+```
+pipeline/   Python + DuckDB: GTFS → index.json + shapes/<linha>.json
+web/        TypeScript + Vite + MapLibre GL, site estático
+data/raw/   GTFS descarregados (ignorado pelo git)
+```
+
+O GitHub Actions volta a gerar os dados e publica no GitHub Pages a cada push e todas as segundas-feiras.
 
 ## Licença
 

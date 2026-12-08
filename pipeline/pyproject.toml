@@ -1,0 +1,18 @@
+[project]
+name = "daqui-pipeline"
+version = "0.1.0"
+description = "Descarrega e pré-processa GTFS para o Daqui"
+license = "AGPL-3.0-only"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "shapely>=2.0",
+]
+
+[project.scripts]
+daqui-fetch = "daqui_pipeline.fetch:main"
+daqui-build = "daqui_pipeline.build:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

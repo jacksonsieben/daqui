@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Daqui — para onde vou?</title>
+    <meta name="description" content="Linhas de transporte público que passam à volta de um ponto em Lisboa, com o percurso completo de cada uma." />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="panel">
+        <header>
+          <h1>Daqui</h1>
+          <p class="tagline">para onde vou?</p>
+        </header>
+
+        <section class="controls">
+          <label for="radius">
+            Raio <output id="radius-value">500 m</output>
+          </label>
+          <input id="radius" type="range" min="100" max="2000" step="50" value="500" />
+        </section>
+
+        <section id="summary" class="summary">
+          A carregar dados…
+        </section>
+
+        <ul id="lines" class="lines"></ul>
+
+        <footer>
+          Dados:
+          <a href="https://carrismetropolitana.pt" target="_blank" rel="noopener">Carris Metropolitana / TML</a>
+          (<span id="feed-version">—</span>) ·
+          <a href="https://github.com/jacksonsieben/daqui" target="_blank" rel="noopener">código</a>
+        </footer>
+      </aside>
+      <main id="map"></main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

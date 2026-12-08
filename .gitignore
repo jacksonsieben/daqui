@@ -12,3 +12,6 @@ __pycache__/
 # Ambiente
 .env
 .DS_Store
+
+# Dados gerados pelo pipeline para o frontend
+web/public/data/
