@@ -39,7 +39,16 @@ body {
 }
 
 header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 16px 16px 8px;
+}
+
+.logo {
+  flex: none;
+  width: 44px;
+  height: 44px;
 }
 
 h1 {
@@ -415,10 +424,19 @@ footer .v {
   }
 
   header {
+    gap: 8px;
+    padding: 10px 16px 0;
+  }
+
+  header > div {
     display: flex;
     align-items: baseline;
     gap: 8px;
-    padding: 10px 16px 0;
+  }
+
+  .logo {
+    width: 28px;
+    height: 28px;
   }
 
   h1 {

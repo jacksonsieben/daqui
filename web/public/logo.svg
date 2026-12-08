@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Daqui</title>
+  <rect width="64" height="64" rx="14" fill="#111"/>
+  <g fill="none" stroke-linecap="round" stroke-width="6">
+    <path d="M20 44 C20 32 16 22 18 11" stroke="#00A0DF"/>
+    <path d="M20 44 C30 34 40 30 50 15" stroke="#FFC20E"/>
+    <path d="M20 44 C32 44 42 49 53 46" stroke="#E4002B"/>
+  </g>
+  <circle cx="20" cy="44" r="8.5" fill="#fff" stroke="#111" stroke-width="3"/>
+</svg>
