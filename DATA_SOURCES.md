@@ -45,6 +45,7 @@ As correções estão em `pipeline/daqui_pipeline/__init__.py`.
 | Uso | Fonte | Licença |
 |---|---|---|
 | Mapa base | [OpenFreeMap](https://openfreemap.org) (estilo Positron), dados OpenStreetMap | ODbL — "© OpenStreetMap contributors" |
+| Pesquisa de moradas | [Nominatim](https://nominatim.openstreetmap.org) — só ao submeter (os termos proíbem autocomplete), limitada à AML. O Photon (komoot) permitiria autocomplete mas estava a demorar ~30 s | ODbL |
 | Isócronas carro / bicicleta (planeado) | [OpenRouteService](https://openrouteservice.org) (chave gratuita) | dados OSM (ODbL); termos da API ORS |
 | Alternativa self-hosted | Valhalla ou OSRM com extrato OSM de Portugal (Geofabrik) | ODbL |
 

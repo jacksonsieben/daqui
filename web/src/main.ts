@@ -8,6 +8,7 @@ import "./style.css";
 
 import { MODES, Network, type Feed, type Line, type NearbyLine } from "./data";
 import { circle, type LngLat } from "./geo";
+import { searchPlaces, type Place } from "./search";
 
 // Ponto de demonstração quando não há nada no URL: Sete Rios, onde se cruzam
 // Metro, Fertagus, CP (Sintra), Carris e Carris Metropolitana.
@@ -28,6 +29,9 @@ const radiusValue = $<HTMLOutputElement>("#radius-value");
 const modesEl = $("#modes");
 const summaryEl = $("#summary");
 const linesEl = $<HTMLUListElement>("#lines");
+const searchForm = $<HTMLFormElement>("#search");
+const searchInput = $<HTMLInputElement>("#search-input");
+const searchResults = $<HTMLUListElement>("#search-results");
 
 const state: State = {
   lat: DEFAULT.lat,
@@ -69,10 +73,14 @@ const stopPopup = new maplibregl.Popup({ maxWidth: "300px" });
 
 // ---------------------------------------------------------------- arranque
 
+// Os dados começam a descarregar já, em paralelo com o mapa; esperar pelo
+// evento "load" (que depende dos tiles) atrasava a lista sem necessidade.
+const networkPromise = Network.load();
+
 map.on("load", async () => {
   addLayers();
   try {
-    network = await Network.load();
+    network = await networkPromise;
   } catch (e) {
     summaryEl.textContent = `Erro a carregar os dados: ${(e as Error).message}`;
     return;
@@ -127,6 +135,64 @@ window.addEventListener("hashchange", () => {
   renderModes();
   update();
 });
+
+// ---------------------------------------------------------------- pesquisa
+
+searchForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = searchInput.value.trim();
+  if (q.length < 3) return;
+  showResults(null, "A pesquisar…");
+  try {
+    const places = await searchPlaces(q);
+    if (places.length === 1) choosePlace(places[0]);
+    else showResults(places, places.length ? "" : "Nada encontrado na zona de Lisboa.");
+  } catch (err) {
+    if ((err as Error).name !== "AbortError") showResults(null, "A pesquisa falhou. Tenta de novo.");
+  }
+});
+
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") hideResults();
+  if (e.key === "ArrowDown") (searchResults.querySelector("button") as HTMLButtonElement | null)?.focus();
+});
+searchResults.addEventListener("keydown", (e) => {
+  const items = [...searchResults.querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (e.key === "ArrowDown") items[Math.min(i + 1, items.length - 1)]?.focus();
+  if (e.key === "ArrowUp") (i <= 0 ? searchInput : items[i - 1]).focus();
+  if (e.key === "Escape") hideResults();
+});
+
+function showResults(places: Place[] | null, message: string) {
+  searchResults.hidden = false;
+  if (!places || !places.length) {
+    searchResults.innerHTML = `<li class="msg">${esc(message)}</li>`;
+    return;
+  }
+  searchResults.replaceChildren(
+    ...places.map((p) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = `<span class="label">${esc(p.label)}</span><span class="detail">${esc(p.detail)}</span>`;
+      b.addEventListener("click", () => choosePlace(p));
+      li.append(b);
+      return li;
+    }),
+  );
+}
+
+function hideResults() {
+  searchResults.hidden = true;
+  searchResults.replaceChildren();
+}
+
+function choosePlace(p: Place) {
+  hideResults();
+  searchInput.value = p.label;
+  setCenter(p.lat, p.lon);
+}
 
 // ---------------------------------------------------------------- estado
 

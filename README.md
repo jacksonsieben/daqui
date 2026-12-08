@@ -8,7 +8,7 @@ Transporte público: Carris Metropolitana, Carris, Metro, Fertagus e CP. Isócro
 
 ## A ideia
 
-1. Clicas num ponto do mapa (ou pesquisas uma morada).
+1. Pesquisas uma morada ou clicas num ponto do mapa.
 2. Escolhes um raio: 200 m, 500 m, 1 km…
 3. O Daqui mostra:
    - **Transporte público** — as paragens dentro do raio, as linhas que lá passam e o **traçado inteiro** de cada linha pelas ruas, mesmo que comece a 20 km dali.

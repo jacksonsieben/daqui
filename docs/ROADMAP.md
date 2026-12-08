@@ -12,6 +12,7 @@
 - [x] Lista lateral das linhas encontradas; passar o rato realça a linha no mapa
 - [x] Publicação estática: https://daqui.jacksonsieben.com (GitHub Pages)
 - [x] Estado no URL (`#lat,lon,raio[,modos]`)
+- [x] Pesquisa de moradas e locais (Nominatim, limitada à AML)
 
 ## Fase 2 — Mais operadores
 - [x] Carris (autocarros, elétricos e ascensores de Lisboa)
@@ -29,5 +30,4 @@
 ## Ideias para depois
 - Tempo real da Carris Metropolitana (veículos a circular nas linhas mostradas)
 - Isócronas de transporte público (OpenTripPlanner)
-- Pesquisa de moradas (Nominatim / Photon)
 - Usar o Daqui como biblioteca noutros projetos
