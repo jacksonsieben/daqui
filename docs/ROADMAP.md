@@ -50,15 +50,18 @@ Estimativa: poucos MB no total, carregados por linha, como os traçados.
 
 ## Fase 5 — Profundidade (transbordos)
 
-- [ ] Escolher o número de **níveis** (1 = só linhas diretas; 2 = linhas diretas mais
+- [x] Escolher o número de **níveis** (1 = só linhas diretas; 2 = linhas diretas mais
   as linhas que se apanham onde elas param; …), com limite (ex.: 3).
-- [ ] Por nível, opção **só metro/comboio** (ex.: nível 2 só com transbordo para metro/comboio).
-- [ ] Transbordo = paragens a ≤ X m a pé (ex.: 300 m), com tempo de caminhada.
+- [x] Por nível, opção **só metro/comboio** (ex.: nível 2 só com transbordo para metro/comboio).
+- [x] Transbordo = paragens a ≤ X m a pé (ajustável, 100–800 m, 300 m por omissão)
+- [ ] Tempo de caminhada no transbordo (precisa dos horários)
 - [ ] Com os filtros da fase 4 isto passa a ser encaminhamento a sério: algoritmo
   tipo **RAPTOR** (rondas = níveis), a correr no browser num Web Worker sobre os
   horários compactos. Sem filtros de tempo basta uma expansão em grafo
   paragem → linha → paragem.
-- [ ] Visual: cor ou espessura por nível; lista agrupada por nível.
+- [x] Visual: linhas mais finas/esbatidas por nível **ou** paragens coloridas por nível (botão); lista agrupada por nível; realce do caminho completo
+- [x] Versão sem horários (expansão em grafo, `network.json` por operador)
+- [ ] Versão com horários (RAPTOR): transbordo que chega mais cedo, combinada com os filtros da fase 4
 - Alternativa se o browser não chegar: OpenTripPlanner no servidor (pesado de manter).
 
 ## Ideias para depois

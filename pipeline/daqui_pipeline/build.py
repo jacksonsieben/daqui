@@ -15,6 +15,9 @@ Saída em web/public/data/:
   <feed>/shapes/<line.file>.json
     { patternId: encodedPolyline }   (polyline Google, precisão 5)
 
+  <feed>/network.json
+    [[índices de paragens], [minutos desde a 1.ª], [vértice no traçado]] por padrão
+
   <feed>/times/<line.file>.json
     { patternId: {
         "s": [[stopId, minutos desde a 1.ª paragem, índice do vértice no traçado], ...],
@@ -222,6 +225,8 @@ def build(feed_id: str) -> dict:
 
     shapes_by_line: dict[str, dict[str, str]] = {}
     times_by_line: dict[str, dict[str, dict]] = {}
+    # sequência de paragens de todos os padrões (para transbordos)
+    network_seq: dict[str, tuple[list[str], list[int], list[int]]] = {}
     points_in = points_out = from_stops = 0
     for pattern_id, line_id, _, _, shape_id in patterns:
         pts = shape_points.get(shape_id) if shape_id else None
@@ -243,6 +248,11 @@ def build(feed_id: str) -> dict:
                 "s": [[r[3], r[4] - t0, i] for r, i in zip(seq, idx)],
                 "d": {k: sorted(v) for k, v in departures.get(pattern_id, {}).items()},
             }
+            network_seq[pattern_id] = (
+                [r[3] for r in seq],
+                [r[4] - t0 for r in seq],
+                idx,
+            )
 
     for line_id, shapes in shapes_by_line.items():
         (out / "shapes" / f"{safe_name(line_id)}.json").write_text(
@@ -301,6 +311,17 @@ def build(feed_id: str) -> dict:
         ],
     }
     (out / "index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")))
+
+    # network.json: para cada padrão (pela ordem de index.patterns), as paragens
+    # em índices de index.stops, os minutos desde a 1.ª paragem e o vértice
+    # no traçado. Só é descarregado quando se ativam os transbordos.
+    stop_idx = {s[0]: i for i, s in enumerate(stops)}
+    network = []
+    for p in patterns:
+        ids, offs, verts = network_seq.get(p[0], ([], [], []))
+        keep = [k for k, sid in enumerate(ids) if sid in stop_idx]
+        network.append([[stop_idx[ids[k]] for k in keep], [offs[k] for k in keep], [verts[k] for k in keep]])
+    (out / "network.json").write_text(json.dumps(network, separators=(",", ":")))
 
     size = (out / "index.json").stat().st_size / 1e6
     print(

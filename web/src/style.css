@@ -263,6 +263,34 @@ h1 {
   color: var(--muted);
 }
 
+.filter-row.off {
+  opacity: 0.45;
+}
+
+.filter-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--fg);
+}
+
+.lines li.level-header {
+  cursor: default;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--hover);
+  padding: 6px 16px;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.level-header .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
 .meta.when {
   color: var(--fg);
 }

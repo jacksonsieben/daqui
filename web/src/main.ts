@@ -19,6 +19,7 @@ import {
   type PatternResult,
   type TimeFilter,
 } from "./filters";
+import { MAX_LEVELS, explore, loadNetwork, spanVertices, type DepthLine, type ReachedStop } from "./depth";
 import { circle, type LngLat } from "./geo";
 import { searchPlaces, type Place } from "./search";
 import { MINUTES, PROFILES, QuotaError, isochrones, isochronesAvailable, type Profile } from "./isochrones";
@@ -39,6 +40,11 @@ interface State {
   day: Day;
   window: [number, number] | null;
   duration: [number, number] | null;
+  /** profundidade: níveis (1 = só diretas), metros a pé, níveis só metro/comboio, vista */
+  levels: number;
+  walk: number;
+  railOnly: Set<number>;
+  view: "lines" | "stops";
   focus: string | null;
   hover: string | null;
 }
@@ -60,6 +66,9 @@ const winTo = $<HTMLInputElement>("#win-to");
 const durOn = $<HTMLInputElement>("#dur-on");
 const durMin = $<HTMLInputElement>("#dur-min");
 const durMax = $<HTMLInputElement>("#dur-max");
+const depthEl = $<HTMLDetailsElement>("#depth");
+const walkInput = $<HTMLInputElement>("#walk");
+const walkValue = $<HTMLOutputElement>("#walk-value");
 const profilesEl = $("#profiles");
 const reachStatus = $("#reach-status");
 
@@ -73,6 +82,10 @@ const state: State = {
   day: todayType(),
   window: null,
   duration: null,
+  levels: 1,
+  walk: 300,
+  railOnly: new Set(),
+  view: "lines",
   focus: null,
   hover: null,
   ...readHash(),
@@ -80,6 +93,12 @@ const state: State = {
 let network: Network | undefined;
 let nearbyLines: NearbyLine[] = [];
 let renderToken = 0;
+/** linhas dos níveis 2+ (as do nível 1 estão em nearbyLines) e paragens alcançadas */
+let depthLines: DepthLine[] = [];
+let depthStops: ReachedStop[] = [];
+/** linha → linha do nível anterior de onde se vem (para realçar o caminho) */
+const viaFrom = new Map<string, string>();
+const LEVEL_COLORS = ["", "#111111", "#F59E0B", "#8B5CF6"];
 let isoToken = 0;
 /** enquadrar o mapa nos traçados no próximo render (arranque e novo ponto) */
 let fitNext = true;
@@ -158,6 +177,31 @@ for (const b of filtersEl.querySelectorAll<HTMLButtonElement>("[data-day]"))
     update();
   });
 for (const el of [winOn, winFrom, winTo, durOn, durMin, durMax]) el.addEventListener("change", readFilterInputs);
+renderDepth();
+for (const b of depthEl.querySelectorAll<HTMLButtonElement>("[data-levels]"))
+  b.addEventListener("click", () => {
+    state.levels = Number(b.dataset.levels);
+    renderDepth();
+    update();
+  });
+for (const b of depthEl.querySelectorAll<HTMLButtonElement>("[data-view]"))
+  b.addEventListener("click", () => {
+    state.view = b.dataset.view as State["view"];
+    renderDepth();
+    update();
+  });
+for (const c of depthEl.querySelectorAll<HTMLInputElement>("[data-rail]"))
+  c.addEventListener("change", () => {
+    const lvl = Number(c.dataset.rail);
+    if (c.checked) state.railOnly.add(lvl);
+    else state.railOnly.delete(lvl);
+    update();
+  });
+walkInput.addEventListener("input", () => {
+  state.walk = Number(walkInput.value);
+  walkValue.textContent = `${state.walk} m`;
+});
+walkInput.addEventListener("change", () => update());
 radiusInput.value = String(state.radius);
 radiusInput.addEventListener("input", () => {
   state.radius = Number(radiusInput.value);
@@ -199,6 +243,7 @@ window.addEventListener("hashchange", () => {
   renderModes();
   renderProfiles();
   renderFilters();
+  renderDepth();
   update();
   void updateIsochrones();
 });
@@ -285,8 +330,9 @@ function setHover(key: string | null) {
   if (state.hover === key) return;
   state.hover = key;
   applyLineStyles();
-  for (const li of linesEl.children) {
-    li.classList.toggle("hover", (li as HTMLElement).dataset.key === key);
+  const chain = new Set(key ? viaChain(key) : []);
+  for (const li of linesEl.querySelectorAll<HTMLElement>("li[data-key]")) {
+    li.classList.toggle("hover", chain.has(li.dataset.key!));
   }
 }
 
@@ -306,6 +352,10 @@ function toggleMode(mode: number) {
  *   dia=s         tipo de dia (u | s | d)
  *   h=480-540     janela horária em minutos (08:00–09:00)
  *   dur=20-50     duração da viagem em minutos
+ *   n=2           níveis de profundidade (1–3)
+ *   w=300         metros a pé num transbordo
+ *   r=23          níveis só com metro/comboio
+ *   v=p           vista das paragens alcançadas (por omissão, linhas)
  * Também lê o formato antigo #lat,lon,raio[,modos][,alcance].
  */
 function readHash(): Partial<State> | null {
@@ -327,6 +377,10 @@ function readHash(): Partial<State> | null {
   h.day = day && day in DAYS ? (day as Day) : todayType();
   h.window = pair(q.get("h"));
   h.duration = pair(q.get("dur"));
+  h.levels = Math.min(MAX_LEVELS, Math.max(1, Number(q.get("n")) || 1));
+  h.walk = Math.min(800, Math.max(100, Number(q.get("w")) || 300));
+  h.railOnly = new Set([...(q.get("r") ?? "")].map(Number).filter((n) => n >= 2 && n <= MAX_LEVELS));
+  h.view = q.get("v") === "p" ? "stops" : "lines";
   return h;
 }
 
@@ -346,6 +400,13 @@ function writeHash() {
     if (state.day !== todayType()) q.set("dia", state.day);
     if (state.window) q.set("h", state.window.join("-"));
     if (state.duration) q.set("dur", state.duration.join("-"));
+  }
+  if (state.levels > 1) {
+    q.set("n", String(state.levels));
+    if (state.walk !== 300) q.set("w", String(state.walk));
+    const r = [...state.railOnly].filter((l) => l <= state.levels).sort().join("");
+    if (r) q.set("r", r);
+    if (state.view === "stops") q.set("v", "p");
   }
   const params = q.toString();
   const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}${params ? `&${params}` : ""}`;
@@ -372,7 +433,7 @@ async function update() {
 
   const nearby = network.stopsWithin(state.lat, state.lon, state.radius, state.modes);
   nearbyLines = network.linesAt(nearby, state.modes);
-  if (state.focus && !nearbyLines.some((n) => n.key === state.focus)) state.focus = null;
+  if (state.focus && state.levels === 1 && !nearbyLines.some((n) => n.key === state.focus)) state.focus = null;
 
   const token = ++renderToken;
   const tf = timeFilter();
@@ -383,9 +444,36 @@ async function update() {
     if (token !== renderToken) return;
   }
 
+  depthLines = [];
+  depthStops = [];
+  viaFrom.clear();
+  if (state.levels > 1 && nearbyLines.length) {
+    summaryEl.textContent = "A calcular transbordos…";
+    const res = await explore(network.feeds, nearbyLines, nearby, {
+      levels: state.levels,
+      walk: state.walk,
+      railOnly: [false, false, state.railOnly.has(2), state.railOnly.has(3)],
+      modes: state.modes,
+      dir: state.dir,
+    });
+    if (token !== renderToken) return;
+    depthLines = res.lines.filter((l) => l.level > 1);
+    depthStops = res.stops;
+    for (const l of depthLines) if (l.via) viaFrom.set(l.key, l.via.from);
+  }
+  const perLevel = [2, 3]
+    .map((lvl) => [lvl, depthLines.filter((l) => l.level === lvl).length] as const)
+    .filter(([lvl]) => lvl <= state.levels)
+    .map(([lvl, n]) => ` · <strong>+${n}</strong> com ${lvl - 1} transbordo${lvl > 2 ? "s" : ""}`)
+    .join("");
+
   summaryEl.innerHTML = nearby.length
     ? `<strong>${nearby.length}</strong> paragens · <strong>${nearbyLines.length}</strong> linhas${
-        filtering ? ` <small>· ${esc(filterSummary(tf))}</small>` : ""
+        state.levels > 1 ? " diretas" : ""
+      }${perLevel}${filtering ? ` <small>· ${esc(filterSummary(tf))}</small>` : ""}${
+        filtering && state.levels > 1
+          ? "<br><small>Os transbordos ainda não consideram horários: os filtros de tempo só se aplicam às diretas.</small>"
+          : ""
       }`
     : state.modes.size === 0
       ? "Escolhe pelo menos um modo de transporte."
@@ -400,6 +488,16 @@ async function update() {
     type: "FeatureCollection",
     features: nearby.map(({ feed, stop }) => point(stop[3], stop[2], { feed: feed.id, id: stop[0] })),
   });
+  (map.getSource("reached") as GeoJSONSource).setData({
+    type: "FeatureCollection",
+    features:
+      state.view === "stops"
+        ? depthStops.map(({ feed, stop, level }) => {
+            const s = feed.index.stops[stop];
+            return point(s[3], s[2], { lvl: level, color: LEVEL_COLORS[level] });
+          })
+        : [],
+  });
 
   // traçados: carregados por linha, só quando precisos. Com filtro de
   // duração desenha-se só o troço alcançável (e, mais fino, o caminho até lá).
@@ -409,7 +507,7 @@ async function update() {
       patterns.map(async ([patternId]) => {
         const coords = await feed.shape(line, patternId);
         if (!coords) return;
-        const props = { key, color: line.color, w: lineWeight(line), o: 1 };
+        const props = { key, color: line.color, w: lineWeight(line), o: 1, lvl: 1 };
         const r = results?.get(patternId);
         if (r?.reach) {
           if (r.ride && r.ride[0] !== r.ride[1])
@@ -421,10 +519,36 @@ async function update() {
       }),
     ),
   );
+  // níveis 2+: só o troço percorrido, mais fino e mais esbatido a cada nível
+  if (state.view === "lines")
+    await Promise.all(
+      depthLines.flatMap((dl) =>
+        [...dl.spans].map(async ([pi, span]) => {
+          const [coords, net] = await Promise.all([
+            dl.feed.shape(dl.line, dl.feed.index.patterns[pi][0]),
+            loadNetwork(dl.feed),
+          ]);
+          if (!coords) return;
+          const f = dl.level === 2 ? [0.7, 0.7] : [0.5, 0.5];
+          features.push(
+            lineFeature(slice(coords, spanVertices(net[pi], span)), {
+              key: dl.key,
+              color: dl.line.color,
+              w: lineWeight(dl.line) * f[0],
+              o: f[1],
+              lvl: dl.level,
+            }),
+          );
+        }),
+      ),
+    );
   if (token !== renderToken) return; // chegou um update mais recente entretanto
-  // as linhas do topo da lista ficam por cima no mapa
-  const rank = new Map(nearbyLines.map((n, i) => [n.key, i]));
-  features.sort((a, b) => rank.get(b.properties!.key)! - rank.get(a.properties!.key)!);
+  // níveis mais baixos e linhas do topo da lista ficam por cima no mapa
+  const rank = new Map([...nearbyLines.map((n) => n.key), ...depthLines.map((d) => d.key)].map((k, i) => [k, i]));
+  features.sort(
+    (a, b) =>
+      b.properties!.lvl - a.properties!.lvl || rank.get(b.properties!.key)! - rank.get(a.properties!.key)!,
+  );
   (map.getSource("routes") as GeoJSONSource).setData({ type: "FeatureCollection", features });
   applyLineStyles();
   if (fitNext && features.length) {
@@ -522,6 +646,33 @@ function clockInput(min: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
+/** a linha e as linhas dos níveis anteriores que levam até ela */
+function viaChain(key: string): string[] {
+  const out = [key];
+  let k: string | undefined = key;
+  while ((k = viaFrom.get(k)) && !out.includes(k)) out.push(k);
+  return out;
+}
+
+function renderDepth() {
+  for (const b of depthEl.querySelectorAll<HTMLButtonElement>("[data-levels]"))
+    b.setAttribute("aria-pressed", String(Number(b.dataset.levels) === state.levels));
+  for (const b of depthEl.querySelectorAll<HTMLButtonElement>("[data-view]"))
+    b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
+  for (const c of depthEl.querySelectorAll<HTMLInputElement>("[data-rail]")) {
+    const lvl = Number(c.dataset.rail);
+    c.checked = state.railOnly.has(lvl);
+    c.disabled = lvl > state.levels;
+    c.closest("label")!.classList.toggle("off", lvl > state.levels);
+  }
+  walkInput.value = String(state.walk);
+  walkValue.textContent = `${state.walk} m`;
+  const active = state.levels > 1;
+  depthEl.classList.toggle("active", active);
+  if (active) depthEl.open = true;
+  $("#depth-badge").textContent = active ? `${state.levels} níveis` : "";
+}
+
 function renderModes() {
   if (!network) return;
   modesEl.replaceChildren(
@@ -598,28 +749,61 @@ async function updateIsochrones(fit = false) {
 }
 
 function renderList() {
-  linesEl.replaceChildren(
-    ...nearbyLines.map(({ key, feed, line, patterns, nearest, info }) => {
-      const li = document.createElement("li");
-      li.dataset.key = key;
-      li.classList.toggle("focus", state.focus === key);
-      li.classList.toggle("dim", !!state.focus && state.focus !== key);
-      const heads = [...new Set(patterns.map((p) => p[2]).filter(Boolean))];
-      const name = line.name === line.id ? feed.index.name : line.name;
-      li.innerHTML = `
-        ${badge(line)}
-        <div class="info">
-          <div class="name">${esc(name)}</div>
-          <div class="meta">${esc(feed.index.name)} · a ${formatDistance(nearest)}${
-            heads.length ? ` · ${heads.map((h) => `→ ${esc(h)}`).join(" · ")}` : ""
-          }</div>${info ? `<div class="meta when">${esc(info)}</div>` : ""}
-        </div>`;
-      li.addEventListener("click", () => setFocus(key));
-      li.addEventListener("mouseenter", () => setHover(key));
-      li.addEventListener("mouseleave", () => setHover(null));
-      return li;
-    }),
-  );
+  const items: HTMLElement[] = [];
+  const header = (level: number, n: number) => {
+    const h = document.createElement("li");
+    h.className = "level-header";
+    const label = level === 1 ? "Diretas" : `${level - 1} transbordo${level > 2 ? "s" : ""}`;
+    h.innerHTML = `<span class="dot" style="background:${LEVEL_COLORS[level]}"></span>Nível ${level} · ${label} · ${n}`;
+    return h;
+  };
+  if (state.levels > 1) items.push(header(1, nearbyLines.length));
+  for (const { key, feed, line, patterns, nearest, info } of nearbyLines) {
+    const heads = [...new Set(patterns.map((p) => p[2]).filter(Boolean))];
+    items.push(
+      lineItem(
+        key,
+        line,
+        line.name === line.id ? feed.index.name : line.name,
+        `${esc(feed.index.name)} · a ${formatDistance(nearest)}${
+          heads.length ? ` · ${heads.map((h) => `→ ${esc(h)}`).join(" · ")}` : ""
+        }`,
+        info,
+      ),
+    );
+  }
+  for (let level = 2; level <= state.levels; level++) {
+    const group = depthLines.filter((l) => l.level === level);
+    if (!group.length) continue;
+    items.push(header(level, group.length));
+    for (const dl of group) {
+      const from = dl.via && [...nearbyLines, ...depthLines].find((x) => x.key === dl.via!.from);
+      const viaText = dl.via
+        ? `via ${from ? esc(from.line.id) : "?"} → ${esc(dl.via.stop)}${dl.via.walk > 20 ? ` · ${dl.via.walk} m a pé` : ""}`
+        : "";
+      items.push(
+        lineItem(dl.key, dl.line, dl.line.name === dl.line.id ? dl.feed.index.name : dl.line.name, `${esc(dl.feed.index.name)} · ${viaText}`),
+      );
+    }
+  }
+  linesEl.replaceChildren(...items);
+}
+
+function lineItem(key: string, line: Line, name: string, metaHtml: string, info?: string): HTMLElement {
+  const li = document.createElement("li");
+  li.dataset.key = key;
+  li.classList.toggle("focus", state.focus === key);
+  li.classList.toggle("dim", !!state.focus && state.focus !== key);
+  li.innerHTML = `
+    ${badge(line)}
+    <div class="info">
+      <div class="name">${esc(name)}</div>
+      <div class="meta">${metaHtml}</div>${info ? `<div class="meta when">${esc(info)}</div>` : ""}
+    </div>`;
+  li.addEventListener("click", () => setFocus(key));
+  li.addEventListener("mouseenter", () => setHover(key));
+  li.addEventListener("mouseleave", () => setHover(null));
+  return li;
 }
 
 function renderAttribution() {
@@ -655,7 +839,8 @@ function applyLineStyles() {
     ],
   );
   map.setPaintProperty("routes-casing", "line-opacity", focus || hover ? 0.3 : 0.9);
-  map.setFilter("routes-hl", ["==", ["get", "key"], hover ?? focus ?? ""]);
+  const hl = hover ?? focus;
+  map.setFilter("routes-hl", ["in", ["get", "key"], ["literal", hl ? viaChain(hl) : []]]);
 }
 
 function fitLine(key: string) {
@@ -691,7 +876,7 @@ function showStopPopup(feedId: string, stopId: string) {
 
 function addLayers() {
   const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-  for (const id of ["iso", "radius", "all-stops", "near-stops", "routes"]) {
+  for (const id of ["iso", "radius", "all-stops", "reached", "near-stops", "routes"]) {
     map.addSource(id, { type: "geojson", data: empty });
   }
 
@@ -759,6 +944,18 @@ function addLayers() {
     filter: ["==", ["get", "key"], ""],
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": ["get", "color"], "line-width": width(4, 8) },
+  });
+  map.addLayer({
+    id: "reached",
+    type: "circle",
+    source: "reached",
+    paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, ["match", ["get", "lvl"], 1, 3, 2], 15, 6],
+      "circle-color": ["get", "color"],
+      "circle-opacity": 0.8,
+      "circle-stroke-color": "#fff",
+      "circle-stroke-width": 0.5,
+    },
   });
   map.addLayer({
     id: "near-stops",

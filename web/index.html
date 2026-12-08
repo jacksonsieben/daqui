@@ -64,6 +64,29 @@
           </div>
         </details>
 
+        <details id="depth" class="filters">
+          <summary>Transbordos <span id="depth-badge" class="filters-badge"></span></summary>
+          <div class="filters-body">
+            <div class="modes" role="group" aria-label="Níveis">
+              <button type="button" class="chip" data-levels="1">Só diretas</button>
+              <button type="button" class="chip" data-levels="2">+1 transbordo</button>
+              <button type="button" class="chip" data-levels="3">+2 transbordos</button>
+            </div>
+            <label class="filter-row">
+              <span>A pé até</span>
+              <input id="walk" type="range" min="100" max="800" step="50" value="300" aria-label="Distância máxima a pé" />
+              <output id="walk-value">300 m</output>
+            </label>
+            <label class="filter-row"><input type="checkbox" data-rail="2" /> Nível 2 só metro/comboio</label>
+            <label class="filter-row"><input type="checkbox" data-rail="3" /> Nível 3 só metro/comboio</label>
+            <div class="modes" role="group" aria-label="Ver">
+              <button type="button" class="chip" data-view="lines">Ver linhas</button>
+              <button type="button" class="chip" data-view="stops">Ver paragens</button>
+            </div>
+            <p class="filters-note">Sem horários: mostra que linhas se ligam a quê, não quanto tempo demora.</p>
+          </div>
+        </details>
+
         <section id="summary" class="summary">
           A carregar dados…
         </section>

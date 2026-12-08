@@ -68,6 +68,10 @@ entre 8:00 e 9:00, com viagens de 10 a 30 min).
 | `dia` | `u` dia útil, `s` sábado, `d` domingo |
 | `h` | janela horária em minutos desde as 00:00 (`480-540` = 8:00–9:00) |
 | `dur` | duração da viagem em minutos |
+| `n` | níveis de transbordo: `2` ou `3` (1 = só diretas) |
+| `w` | metros a pé num transbordo (por omissão 300) |
+| `r` | níveis só com metro/comboio, ex.: `23` |
+| `v` | `p` = ver paragens alcançadas em vez de linhas |
 
 No GitHub Actions a chave do alcance vem do secret `ORS_API_KEY`; sem ele, o site publica-se sem a secção "Alcance".
 
