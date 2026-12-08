@@ -24,8 +24,9 @@
 - [ ] Juntar paragens de operadores diferentes no mesmo local (ex.: estação Sete Rios)
 
 ## Fase 3 — Carro, bicicleta, trotinete
-- [ ] Isócronas OpenRouteService (10/20/30 min) por modo
-- [ ] Alternar camadas: transporte público vs. isócronas
+- [x] Isócronas openrouteservice/HeiGIT (10/20/30 min): a pé, bicicleta, trotinete (bicicleta elétrica), carro
+- [x] Cache no browser (7 dias) para poupar a quota partilhada de 500 pedidos/dia
+- [ ] Proxy no servidor para esconder a chave e partilhar a cache entre visitantes
 
 ## Ideias para depois
 - Tempo real da Carris Metropolitana (veículos a circular nas linhas mostradas)

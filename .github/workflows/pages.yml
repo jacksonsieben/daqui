@@ -39,6 +39,9 @@ jobs:
 
       - name: Build do frontend
         working-directory: web
+        env:
+          # chave openrouteservice/HeiGIT (isócronas); sem ela a secção "Alcance" fica escondida
+          VITE_ORS_KEY: ${{ secrets.ORS_API_KEY }}
         run: |
           npm ci
           npm run build

@@ -9,6 +9,7 @@ import "./style.css";
 import { MODES, Network, type Feed, type Line, type NearbyLine } from "./data";
 import { circle, type LngLat } from "./geo";
 import { searchPlaces, type Place } from "./search";
+import { MINUTES, PROFILES, QuotaError, isochrones, isochronesAvailable, type Profile } from "./isochrones";
 
 // Ponto de demonstração quando não há nada no URL: Sete Rios, onde se cruzam
 // Metro, Fertagus, CP (Sintra), Carris e Carris Metropolitana.
@@ -19,6 +20,8 @@ interface State {
   lon: number;
   radius: number;
   modes: Set<number>;
+  /** isócronas: perfil ativo ou null */
+  reach: Profile | null;
   focus: string | null;
   hover: string | null;
 }
@@ -32,12 +35,16 @@ const linesEl = $<HTMLUListElement>("#lines");
 const searchForm = $<HTMLFormElement>("#search");
 const searchInput = $<HTMLInputElement>("#search-input");
 const searchResults = $<HTMLUListElement>("#search-results");
+const reachEl = $("#reach");
+const profilesEl = $("#profiles");
+const reachStatus = $("#reach-status");
 
 const state: State = {
   lat: DEFAULT.lat,
   lon: DEFAULT.lon,
   radius: DEFAULT.r,
   modes: new Set(Object.keys(MODES).map(Number)),
+  reach: null,
   focus: null,
   hover: null,
   ...readHash(),
@@ -45,6 +52,7 @@ const state: State = {
 let network: Network | undefined;
 let nearbyLines: NearbyLine[] = [];
 let renderToken = 0;
+let isoToken = 0;
 /** enquadrar o mapa nos traçados no próximo render (arranque e novo ponto) */
 let fitNext = true;
 
@@ -77,23 +85,37 @@ const stopPopup = new maplibregl.Popup({ maxWidth: "300px" });
 // evento "load" (que depende dos tiles) atrasava a lista sem necessidade.
 const networkPromise = Network.load();
 
-map.on("load", async () => {
+// O painel não espera pelo mapa: aparece assim que os dados chegam.
+networkPromise.then(
+  (n) => {
+    network = n;
+    renderModes();
+    renderAttribution();
+    update();
+    if (mapReady) onMapAndData();
+  },
+  (e) => (summaryEl.textContent = `Erro a carregar os dados: ${(e as Error).message}`),
+);
+
+// As camadas entram quando o estilo está pronto, sem esperar pelos tiles
+// (o evento "load" só dispara depois de os tiles visíveis chegarem).
+let mapReady = false;
+map.once("style.load", () => {
   addLayers();
-  try {
-    network = await networkPromise;
-  } catch (e) {
-    summaryEl.textContent = `Erro a carregar os dados: ${(e as Error).message}`;
-    return;
-  }
-  renderModes();
-  renderAttribution();
-  (map.getSource("all-stops") as GeoJSONSource).setData({
-    type: "FeatureCollection",
-    features: network.feeds.flatMap((f) => f.index.stops.map((s) => point(s[3], s[2], {}))),
-  });
-  update();
+  mapReady = true;
+  void updateIsochrones();
+  if (network) onMapAndData();
 });
 
+function onMapAndData() {
+  (map.getSource("all-stops") as GeoJSONSource).setData({
+    type: "FeatureCollection",
+    features: network!.feeds.flatMap((f) => f.index.stops.map((s) => point(s[3], s[2], {}))),
+  });
+  update();
+}
+
+renderProfiles();
 radiusInput.value = String(state.radius);
 radiusInput.addEventListener("input", () => {
   state.radius = Number(radiusInput.value);
@@ -133,7 +155,9 @@ window.addEventListener("hashchange", () => {
   centerMarker.setLngLat([state.lon, state.lat]);
   fitNext = true;
   renderModes();
+  renderProfiles();
   update();
+  void updateIsochrones();
 });
 
 // ---------------------------------------------------------------- pesquisa
@@ -204,6 +228,7 @@ function setCenter(lat: number, lon: number) {
   centerMarker.setLngLat([lon, lat]);
   stopPopup.remove();
   update();
+  void updateIsochrones();
 }
 
 function setFocus(key: string | null) {
@@ -230,18 +255,26 @@ function toggleMode(mode: number) {
 }
 
 /** #lat,lon,raio[,modos] — modos só quando não são todos, ex. "13" = metro + autocarro */
+/**
+ * #lat,lon,raio[,modos][,alcance]
+ *   modos: só quando não são todos, ex. "13" = metro + autocarro
+ *   alcance: walk | bike | ebike | car
+ * ex.: #38.74180,-9.16660,500  ·  #38.74180,-9.16660,500,0  ·  #38.74180,-9.16660,500,,bike
+ */
 function readHash(): Partial<State> | null {
-  const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)(?:,(\d+))?(?:,(\d+))?/);
+  const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)(?:,(\d+))?(?:,(\d*))?(?:,([a-z]+))?/);
   if (!m) return null;
   const h: Partial<State> = { lat: Number(m[1]), lon: Number(m[2]), radius: m[3] ? Number(m[3]) : DEFAULT.r };
   h.modes = m[4] ? new Set([...m[4]].map(Number)) : new Set(Object.keys(MODES).map(Number));
+  h.reach = m[5] && m[5] in PROFILES && isochronesAvailable ? (m[5] as Profile) : null;
   return h;
 }
 
 function writeHash() {
   const available = network?.modes() ?? [];
   const all = available.every((m) => state.modes.has(m));
-  const modes = all ? "" : `,${[...state.modes].filter((m) => available.includes(m)).sort().join("")}`;
+  let modes = all ? "" : `,${[...state.modes].filter((m) => available.includes(m)).sort().join("")}`;
+  if (state.reach) modes = `${modes || ","},${state.reach}`;
   const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}${modes}`;
   if (location.hash !== h) history.replaceState(null, "", h);
 }
@@ -262,17 +295,18 @@ async function update() {
   nearbyLines = network.linesAt(nearby, state.modes);
   if (state.focus && !nearbyLines.some((n) => n.key === state.focus)) state.focus = null;
 
-  (map.getSource("near-stops") as GeoJSONSource).setData({
-    type: "FeatureCollection",
-    features: nearby.map(({ feed, stop }) => point(stop[3], stop[2], { feed: feed.id, id: stop[0] })),
-  });
-
   summaryEl.innerHTML = nearby.length
     ? `<strong>${nearby.length}</strong> paragens · <strong>${nearbyLines.length}</strong> linhas`
     : state.modes.size === 0
       ? "Escolhe pelo menos um modo de transporte."
       : "Nenhuma paragem neste raio.<br><small>Aumenta o raio ou escolhe outro ponto.</small>";
   renderList();
+  if (!mapReady) return;
+
+  (map.getSource("near-stops") as GeoJSONSource).setData({
+    type: "FeatureCollection",
+    features: nearby.map(({ feed, stop }) => point(stop[3], stop[2], { feed: feed.id, id: stop[0] })),
+  });
 
   // traçados: carregados por linha, só quando precisos
   const token = ++renderToken;
@@ -310,6 +344,66 @@ function renderModes() {
       return b;
     }),
   );
+}
+
+function renderProfiles() {
+  if (!isochronesAvailable) return;
+  reachEl.hidden = false;
+  profilesEl.replaceChildren(
+    ...(Object.keys(PROFILES) as Profile[]).map((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = PROFILES[p].label;
+      b.className = "chip";
+      b.style.setProperty("--chip", PROFILES[p].color);
+      b.setAttribute("aria-pressed", String(state.reach === p));
+      b.addEventListener("click", () => {
+        state.reach = state.reach === p ? null : p;
+        renderProfiles();
+        writeHash();
+        void updateIsochrones(true);
+      });
+      return b;
+    }),
+  );
+}
+
+async function updateIsochrones(fit = false) {
+  const src = map.getSource("iso") as GeoJSONSource | undefined;
+  if (!src) return;
+  const token = ++isoToken;
+  const profile = state.reach;
+  if (!profile) {
+    src.setData({ type: "FeatureCollection", features: [] });
+    reachStatus.textContent = "";
+    return;
+  }
+  reachStatus.textContent = "A calcular…";
+  try {
+    const data = await isochrones(profile, state.lat, state.lon);
+    if (token !== isoToken) return;
+    const color = PROFILES[profile].color;
+    map.setPaintProperty("iso-fill", "fill-color", color);
+    map.setPaintProperty("iso-line", "line-color", color);
+    src.setData(data);
+    reachStatus.innerHTML = MINUTES.slice()
+      .reverse()
+      .map((m, i) => `<span class="swatch" style="background:${color};opacity:${0.3 * (MINUTES.length - i)}"></span>${m} min`)
+      .join(" ");
+    if (fit) {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const f of data.features)
+        for (const c of (f.geometry as GeoJSON.Polygon).coordinates[0]) bounds.extend(c as LngLat);
+      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 40 });
+    }
+  } catch (e) {
+    if (token !== isoToken) return;
+    reachStatus.textContent =
+      e instanceof QuotaError
+        ? "Limite diário de pedidos atingido. Tenta amanhã."
+        : "Não foi possível calcular o alcance.";
+    console.error(e);
+  }
 }
 
 function renderList() {
@@ -402,7 +496,7 @@ function showStopPopup(feedId: string, stopId: string) {
 
 function addLayers() {
   const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-  for (const id of ["radius", "all-stops", "near-stops", "routes"]) {
+  for (const id of ["iso", "radius", "all-stops", "near-stops", "routes"]) {
     map.addSource(id, { type: "geojson", data: empty });
   }
 
@@ -417,6 +511,19 @@ function addLayers() {
     ["*", hi, ["get", "w"]],
   ];
 
+  // isócronas por baixo de tudo: as 3 áreas sobrepõem-se e o centro fica mais escuro
+  map.addLayer({
+    id: "iso-fill",
+    type: "fill",
+    source: "iso",
+    paint: { "fill-color": "#000", "fill-opacity": 0.1 },
+  });
+  map.addLayer({
+    id: "iso-line",
+    type: "line",
+    source: "iso",
+    paint: { "line-color": "#000", "line-width": 1, "line-opacity": 0.5 },
+  });
   map.addLayer({
     id: "radius-fill",
     type: "fill",

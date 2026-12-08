@@ -26,6 +26,11 @@
           </label>
           <input id="radius" type="range" min="100" max="2000" step="50" value="500" />
           <div id="modes" class="modes" role="group" aria-label="Modos de transporte"></div>
+          <div id="reach" class="reach" hidden>
+            <span class="reach-title">Até onde chego em 10 · 20 · 30 min</span>
+            <div id="profiles" class="modes" role="group" aria-label="Alcance"></div>
+            <div id="reach-status" class="reach-status"></div>
+          </div>
         </section>
 
         <section id="summary" class="summary">
@@ -37,6 +42,7 @@
         <footer>
           Dados: <span id="sources">—</span><br />
           Pesquisa: <a href="https://nominatim.openstreetmap.org" target="_blank" rel="noopener">Nominatim</a> ·
+          Alcance: <a href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice</a> ·
           <a href="https://github.com/jacksonsieben/daqui" target="_blank" rel="noopener">Código (AGPL-3.0)</a>
         </footer>
       </aside>

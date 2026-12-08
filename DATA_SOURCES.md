@@ -46,7 +46,7 @@ As correções estão em `pipeline/daqui_pipeline/__init__.py`.
 |---|---|---|
 | Mapa base | [OpenFreeMap](https://openfreemap.org) (estilo Positron), dados OpenStreetMap | ODbL — "© OpenStreetMap contributors" |
 | Pesquisa de moradas | [Nominatim](https://nominatim.openstreetmap.org) — só ao submeter (os termos proíbem autocomplete), limitada à AML. O Photon (komoot) permitiria autocomplete mas estava a demorar ~30 s | ODbL |
-| Isócronas carro / bicicleta (planeado) | [OpenRouteService](https://openrouteservice.org) (chave gratuita) | dados OSM (ODbL); termos da API ORS |
+| Isócronas a pé / bicicleta / trotinete / carro | [openrouteservice](https://openrouteservice.org) via `https://api.heigit.org/openrouteservice/v2/isochrones/…` (o antigo `api.openrouteservice.org` foi desligado a 2026-11-24). Chave gratuita, 500 pedidos/dia | dados OSM (ODbL); termos da API ORS |
 | Alternativa self-hosted | Valhalla ou OSRM com extrato OSM de Portugal (Geofabrik) | ODbL |
 
 Trotinete elétrica não tem perfil próprio em nenhum motor; usa-se `cycling-electric` como aproximação.

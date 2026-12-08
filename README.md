@@ -4,7 +4,7 @@
 > Escolhe um ponto em Lisboa, define um raio e vê no mapa todas as linhas de transporte público que passam por ali — com o percurso completo de cada uma — e até onde chegas de carro, bicicleta ou trotinete.
 
 **Estado:** 🚧 em desenvolvimento — **https://daqui.jacksonsieben.com**
-Transporte público: Carris Metropolitana, Carris, Metro, Fertagus e CP. Isócronas de carro/bicicleta ainda não.
+Transporte público: Carris Metropolitana, Carris, Metro, Fertagus e CP. Alcance a pé, de bicicleta, trotinete e carro (isócronas).
 
 ## A ideia
 
@@ -51,11 +51,14 @@ uv run daqui-build
 
 # 2. frontend
 cd ../web
+cp .env.example .env.local   # opcional: chave openrouteservice para o "Alcance"
 npm install
 npm run dev        # http://localhost:5173
 ```
 
-O URL guarda o estado: `#lat,lon,raio[,modos]` (ex.: `#38.74180,-9.16660,500` ou `…,500,0` só elétricos).
+O URL guarda o estado: `#lat,lon,raio[,modos][,alcance]` (ex.: `#38.74180,-9.16660,500`, `…,500,0` só elétricos, `…,500,,bike` com o alcance de bicicleta).
+
+No GitHub Actions a chave vem do secret `ORS_API_KEY`; sem ele, o site publica-se sem a secção "Alcance".
 
 Para acrescentar um operador, junta-o a `FEEDS` em `pipeline/daqui_pipeline/__init__.py` (com as correções que o GTFS precisar) e corre `daqui-fetch <id>` + `daqui-build`.
 

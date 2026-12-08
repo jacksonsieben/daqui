@@ -15,3 +15,7 @@ __pycache__/
 
 # Dados gerados pelo pipeline para o frontend
 web/public/data/
+
+# Chaves locais (Vite)
+.env.local
+*.local

@@ -163,6 +163,40 @@ h1 {
   color: var(--bg);
 }
 
+.reach {
+  margin-top: 12px;
+}
+
+.reach-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.reach .chip[aria-pressed="true"] {
+  background: var(--chip);
+  border-color: var(--chip);
+}
+
+.reach-status {
+  margin-top: 6px;
+  min-height: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px 0 6px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.swatch:first-child {
+  margin-left: 0;
+}
+
 .summary {
   padding: 8px 16px 12px;
   font-size: 14px;
@@ -273,6 +307,13 @@ footer .v {
     height: 45dvh;
     border-right: none;
     border-top: 1px solid var(--border);
+    /* em ecrã pequeno rola o painel inteiro, não só a lista */
+    overflow-y: auto;
+  }
+
+  .lines {
+    flex: none;
+    overflow: visible;
   }
 
   header {
