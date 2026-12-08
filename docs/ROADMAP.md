@@ -46,7 +46,8 @@ Estimativa: poucos MB no total, carregados por linha, como os traçados.
   frequência (ex.: "a cada 12 min") e esconde linhas sem serviço nesse período.
 - [x] Os dois filtros combinam: "saindo entre 8:00 e 8:30, até onde chego em 20–50 min".
 - [x] Escolha do dia (útil / sábado / domingo)
-- [ ] Data concreta (feriados) e tempos por viagem em vez da viagem representativa
+- [ ] Data concreta (feriados)
+- [x] Tempos por viagem: perfis de tempo por padrão (viagens a ≤ 2 min agrupadas), também nos semidiretos
 
 ## Fase 5 — Profundidade (transbordos)
 
@@ -63,7 +64,7 @@ Estimativa: poucos MB no total, carregados por linha, como os traçados.
 - [x] Versão sem horários (expansão em grafo, `network.json` por operador)
 - [x] Versão com horários (RAPTOR, `dep-<dia>.json`): transbordo que chega mais cedo, combinada com os filtros da fase 4; "chegar" corre sobre a rede invertida no tempo
 - [x] Vista de paragens colorida por minutos
-- [ ] Horários por viagem (hoje: partida + tempos da viagem representativa)
+- [x] Horários por viagem (cada perfil de tempo é um percurso RAPTOR, só com as paragens servidas)
 - [ ] Web Worker, se a rede crescer (hoje ~0,1 s no thread principal)
 - Alternativa se o browser não chegar: OpenTripPlanner no servidor (pesado de manter).
 

@@ -25,9 +25,15 @@ export interface TimeFilter {
 /** [stopId, minutos desde a 1.ª paragem, índice do vértice no traçado] */
 export type PatternStop = [string, number, number];
 
+/** minutos desde a 1.ª paragem servida, por posição de `s`; null = não para */
+export type Profile = (number | null)[];
+
 export interface PatternTimes {
   s: PatternStop[];
-  d: Partial<Record<Day, number[]>>;
+  /** perfis de tempo (viagens a ≤ 2 min umas das outras partilham um) */
+  p: Profile[];
+  /** partidas por perfil: d[dia][perfil] = [minutos desde as 00:00] */
+  d: Partial<Record<Day, number[][]>>;
 }
 
 export interface PatternResult {
@@ -69,38 +75,48 @@ export function evaluate(pt: PatternTimes | undefined, near: Map<string, number>
   if (k < 0) return null;
 
   const deps = pt.d[f.day] ?? [];
-  if (!deps.length) return null; // não circula neste dia
 
-  const offK = pt.s[k][1];
-  const trips = f.window ? deps.filter((t) => inWindow(t + offK, f.window!)).length : deps.length;
-  if (!trips) return null;
+  // perfis que param no embarque e têm viagens (na janela, se houver)
+  let trips = 0;
+  const live: Profile[] = [];
+  pt.p.forEach((prof, c) => {
+    const offK = prof[k];
+    const ds = deps[c] ?? [];
+    if (offK === null || !ds.length) return;
+    const n = f.window ? ds.filter((t) => inWindow(t + offK, f.window!)).length : ds.length;
+    if (n) {
+      trips += n;
+      live.push(prof);
+    }
+  });
+  if (!trips) return null; // não circula neste dia / janela
 
   if (!f.duration) return { trips };
 
+  // paragens com tempo no intervalo em pelo menos um desses perfis
+  // (um semidireto e um "para em todas" chegam a sítios diferentes)
   const [dmin, dmax] = f.duration;
   const idx = pt.s.map((s) => s[2]);
-  const inRange: number[] = [];
-  if (f.dir === "out") {
-    for (let j = k + 1; j < pt.s.length; j++) {
-      const dt = pt.s[j][1] - offK;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const prof of live) {
+    const offK = prof[k]!;
+    const step = f.dir === "out" ? 1 : -1;
+    for (let j = k + step; j >= 0 && j < pt.s.length; j += step) {
+      const o = prof[j];
+      if (o === null) continue;
+      const dt = f.dir === "out" ? o - offK : offK - o;
       if (dt > dmax) break;
-      if (dt >= dmin) inRange.push(j);
+      if (dt >= dmin) {
+        lo = Math.min(lo, j);
+        hi = Math.max(hi, j);
+      }
     }
-    if (!inRange.length) return null;
-    const a = inRange[0];
-    const b = inRange[inRange.length - 1];
-    return { trips, ride: [idx[k], idx[a]], reach: [idx[a], idx[b]] };
-  } else {
-    for (let j = k - 1; j >= 0; j--) {
-      const dt = offK - pt.s[j][1];
-      if (dt > dmax) break;
-      if (dt >= dmin) inRange.push(j);
-    }
-    if (!inRange.length) return null;
-    const a = inRange[inRange.length - 1]; // mais longe (a montante)
-    const b = inRange[0]; // mais perto
-    return { trips, reach: [idx[a], idx[b]], ride: [idx[b], idx[k]] };
   }
+  if (lo > hi) return null;
+  return f.dir === "out"
+    ? { trips, ride: [idx[k], idx[lo]], reach: [idx[lo], idx[hi]] }
+    : { trips, reach: [idx[lo], idx[hi]], ride: [idx[hi], idx[k]] };
 }
 
 export function formatClock(min: number): string {

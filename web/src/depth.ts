@@ -55,8 +55,9 @@ export interface ReachedStop {
   dur?: number;
 }
 
-/** network.json: por padrão, [paragens, minutos desde a 1.ª, vértice no traçado] */
-export type NetworkPattern = [number[], number[], number[]];
+/** network.json: por padrão, [paragens, minutos desde a 1.ª, vértice no
+ *  traçado, perfis de tempo (null = não para)] */
+export type NetworkPattern = [number[], number[], number[], (number | null)[][]];
 
 const networks = new Map<string, Promise<NetworkPattern[]>>();
 

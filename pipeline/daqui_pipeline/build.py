@@ -16,18 +16,23 @@ Saída em web/public/data/:
     { patternId: encodedPolyline }   (polyline Google, precisão 5)
 
   <feed>/network.json
-    [[índices de paragens], [minutos desde a 1.ª], [vértice no traçado]] por padrão
+    [[índices de paragens], [minutos desde a 1.ª], [vértice no traçado], [perfis]]
+    por padrão
 
   <feed>/dep-<u|s|d>.json
-    [[partidas em minutos], ...] por padrão, para um tipo de dia
+    [[[partidas do perfil 0], [perfil 1], ...], ...] por padrão, para um tipo de dia
 
   <feed>/times/<line.file>.json
     { patternId: {
         "s": [[stopId, minutos desde a 1.ª paragem, índice do vértice no traçado], ...],
-        "d": {"u": [partidas], "s": [...], "d": [...]}   (minutos desde 00:00, 1.ª paragem)
+        "p": [perfil, ...],
+        "d": {"u": [[partidas do perfil 0], ...], "s": ..., "d": ...}
     } }
-    Os tempos entre paragens são os da viagem representativa: aproximação, as
-    viagens em hora de ponta podem demorar mais.
+
+Perfil de tempo: para cada posição de "s", minutos desde a 1.ª paragem que a
+viagem serve (null = não para lá). Hora numa paragem = partida + perfil[k].
+Viagens com tempos a ≤ 2 min umas das outras partilham o perfil.
+"s" traz os tempos da viagem representativa (a com mais paragens).
 
 Um *padrão* é um percurso de uma linha (sentido/variante). Guardamos só que
 padrões param em que paragens e o traçado de cada um; os horários são
@@ -51,7 +56,7 @@ from shapely import LineString
 
 from . import FEEDS, OUT_DIR, RAW_DIR, basic_route_type
 from .polyline import encode
-from .timetable import active_services, representative_dates, snap_stops
+from .timetable import Profile, align, cluster, active_services, representative_dates, snap_stops
 
 # ~5 m em graus; suficiente para desenhar a linha pelas ruas
 SIMPLIFY_TOLERANCE = 0.00005
@@ -110,6 +115,7 @@ def build(feed_id: str) -> dict:
                         route_id || ':' || coalesce({col(tcols, 'direction_id')}, '0')) as pattern_id,
                {shape} as shape_id,
                {col(tcols, 'trip_headsign')} as headsign,
+               service_id,
                cast(coalesce({col(tcols, 'direction_id')}, '0') as integer) as direction_id
         from {csv(src / 'trips.txt')}
         where route_id in (select route_id from routes)
@@ -164,20 +170,50 @@ def build(feed_id: str) -> dict:
     """).fetchall():
         rep_stops.setdefault(pattern_id, []).append((name, lat, lon, stop_id, t))
 
-    # Partidas (hora na 1.ª paragem) de cada padrão, por tipo de dia
+    # Perfis de tempo de cada padrão: cada viagem é alinhada às posições da
+    # viagem representativa; perfis a ≤ 2 min uns dos outros juntam-se. As
+    # partidas ficam separadas por perfil e por tipo de dia.
     days = representative_dates(date.today())
     services = active_services(src, days)
-    departures: dict[str, dict[str, list[int]]] = {}
-    for pattern_id, service_id, start in db.execute("""
-        select t.pattern_id, any_value(tr.service_id), min(st.t)
-        from st
-        join trips t using (trip_id)
-        join (select trip_id, service_id from {trips_csv}) tr using (trip_id)
-        group by t.pattern_id, st.trip_id
-    """.replace("{trips_csv}", csv(src / "trips.txt"))).fetchall():
-        for day, active in services.items():
-            if service_id in active:
-                departures.setdefault(pattern_id, {}).setdefault(day, []).append(start)
+    raw_profiles: dict[str, list[tuple[Profile, int, list[str], list[int]]]] = {}
+    for pattern_id, ids, offs, svcs, starts in db.execute("""
+        with tt as (select trip_id, min(t) as start from st group by 1),
+        x as (
+            select t.pattern_id, t.service_id, tt.start,
+                   list(st.stop_id order by st.seq) as ids,
+                   list(st.t - tt.start order by st.seq) as offs
+            from st join tt using (trip_id) join trips t using (trip_id)
+            group by t.pattern_id, st.trip_id, t.service_id, tt.start
+        )
+        select pattern_id, ids, offs, list(service_id), list(start)
+        from x group by pattern_id, ids, offs
+    """).fetchall():
+        rep_ids = [r[3] for r in rep_stops.get(pattern_id, [])]
+        a = align(rep_ids, ids, offs)
+        if a:
+            prof, shift = a
+            raw_profiles.setdefault(pattern_id, []).append((prof, shift, svcs, starts))
+
+    # padrão → (perfis, {dia: [[partidas do perfil 0], [perfil 1], ...]})
+    timetables: dict[str, tuple[list[Profile], dict[str, list[list[int]]]]] = {}
+    n_profiles = n_raw = 0
+    for pattern_id, raws in raw_profiles.items():
+        reps, of = cluster([(r[0], len(r[3])) for r in raws])
+        deps = {day: [[] for _ in reps] for day in days}
+        for (prof, shift, svcs, starts), c in zip(raws, of):
+            for svc, start in zip(svcs, starts):
+                for day, active in services.items():
+                    if svc in active:
+                        deps[day][c].append(start + shift)
+        # perfis sem partidas em nenhum dia não interessam
+        used = [c for c in range(len(reps)) if any(deps[d][c] for d in days)]
+        timetables[pattern_id] = (
+            [reps[c] for c in used],
+            {d: [sorted(deps[d][c]) for c in used] for d in days},
+        )
+        n_raw += len(raws)
+        n_profiles += len(used)
+    print(f"[{feed_id}] {n_raw} perfis de tempo → {n_profiles} (agrupados a ≤ 2 min)")
 
     lines = db.execute("""
         select line_id,
@@ -247,9 +283,11 @@ def build(feed_id: str) -> dict:
         if seq:
             t0 = seq[0][4]
             idx = snap_stops(simplified, [(r[1], r[2]) for r in seq])
+            profs, deps = timetables.get(pattern_id, ([], {}))
             times_by_line.setdefault(line_id, {})[pattern_id] = {
                 "s": [[r[3], r[4] - t0, i] for r, i in zip(seq, idx)],
-                "d": {k: sorted(v) for k, v in departures.get(pattern_id, {}).items()},
+                "p": profs,
+                "d": {k: v for k, v in deps.items() if any(v)},
             }
             network_seq[pattern_id] = (
                 [r[3] for r in seq],
@@ -323,13 +361,19 @@ def build(feed_id: str) -> dict:
     for p in patterns:
         ids, offs, verts = network_seq.get(p[0], ([], [], []))
         keep = [k for k, sid in enumerate(ids) if sid in stop_idx]
-        network.append([[stop_idx[ids[k]] for k in keep], [offs[k] for k in keep], [verts[k] for k in keep]])
+        profs = timetables.get(p[0], ([], {}))[0]
+        network.append([
+            [stop_idx[ids[k]] for k in keep],
+            [offs[k] for k in keep],
+            [verts[k] for k in keep],
+            [[pr[k] for k in keep] for pr in profs],
+        ])
     (out / "network.json").write_text(json.dumps(network, separators=(",", ":")))
 
     # dep-<dia>.json: partidas (minutos, 1.ª paragem) de cada padrão nesse tipo
     # de dia, pela ordem de index.patterns. Para os transbordos com horários.
     for day in days:
-        dep = [sorted(departures.get(p[0], {}).get(day, [])) for p in patterns]
+        dep = [timetables.get(p[0], ([], {}))[1].get(day, []) for p in patterns]
         (out / f"dep-{day}.json").write_text(json.dumps(dep, separators=(",", ":")))
 
     size = (out / "index.json").stat().st_size / 1e6

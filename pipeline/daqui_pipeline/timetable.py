@@ -72,3 +72,48 @@ def snap_stops(line: list[tuple[float, float]], stops: list[tuple[float, float]]
         start += i
         out.append(start)
     return out
+
+
+Profile = tuple  # minutos desde a 1.ª paragem servida, por posição; None = não para
+
+
+def align(rep_ids: list[str], stops: list[str], offs: list[int]) -> tuple[Profile, int] | None:
+    """Alinha uma viagem às posições da viagem representativa (paragens pela
+    ordem, avançando sempre). Devolve (perfil, deslocamento da partida) com o
+    perfil a começar em 0 na 1.ª posição servida; None se servir < 2 posições."""
+    prof: list[int | None] = [None] * len(rep_ids)
+    j = 0
+    for sid, o in zip(stops, offs):
+        try:
+            p = rep_ids.index(sid, j)
+        except ValueError:
+            continue
+        prof[p] = o
+        j = p + 1
+    served = [o for o in prof if o is not None]
+    if len(served) < 2:
+        return None
+    first = served[0]
+    return tuple(None if o is None else o - first for o in prof), first
+
+
+def cluster(profiles: list[tuple[Profile, int]], tol: int = 2) -> tuple[list[Profile], list[int]]:
+    """Agrupa perfis com as mesmas paragens e tempos a ≤ tol min em todas.
+    `profiles` = [(perfil, n.º de viagens)]; o mais frequente representa o
+    grupo. Devolve (representantes, grupo de cada perfil de entrada)."""
+    order = sorted(range(len(profiles)), key=lambda i: -profiles[i][1])
+    reps: list[Profile] = []
+    of = [0] * len(profiles)
+    for i in order:
+        p = profiles[i][0]
+        mask = tuple(o is None for o in p)
+        for c, r in enumerate(reps):
+            if tuple(o is None for o in r) == mask and all(
+                a is None or abs(a - b) <= tol for a, b in zip(p, r)
+            ):
+                of[i] = c
+                break
+        else:
+            of[i] = len(reps)
+            reps.append(p)
+    return reps, of

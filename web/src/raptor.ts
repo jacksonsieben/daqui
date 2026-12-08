@@ -5,9 +5,10 @@
  * paragens melhoradas na ronda r-1, apanhando a primeira viagem possível;
  * depois relaxam-se os percursos a pé entre paragens próximas.
  *
+ * Cada perfil de tempo de um padrão (viagens com os mesmos tempos e
+ * paragens, a ≤ 2 min) é um percurso RAPTOR à parte.
+ *
  * Simplificações:
- *  - hora de uma viagem numa paragem = partida + minutos da viagem
- *    representativa (como nos filtros da fase 4);
  *  - a janela horária é amostrada (a cada ~step min) e cada paragem guarda a
  *    menor duração entre amostras (duração = chegada − hora de saída do ponto);
  *  - "chegar aqui" corre o mesmo algoritmo sobre a rede invertida no tempo.
@@ -64,7 +65,8 @@ interface Net {
 const nets = new Map<string, Promise<Net>>();
 const footCache = new Map<string, Array<Array<[number, number]>>>();
 
-async function loadDeps(feed: Feed, day: Day): Promise<number[][]> {
+/** dep-<dia>.json: por padrão, partidas de cada perfil */
+async function loadDeps(feed: Feed, day: Day): Promise<number[][][]> {
   const r = await fetch(`${import.meta.env.BASE_URL}data/${feed.id}/dep-${day}.json`);
   return r.ok ? r.json() : [];
 }
@@ -108,34 +110,41 @@ async function build(feeds: Feed[], day: Day, dir: Direction): Promise<Net> {
   feeds.forEach((f, fi) => {
     const [network, deps] = data[fi];
     const o = offsetOf.get(f.id)!;
-    network.forEach(([seq, offs], pi) => {
-      const starts = deps[pi] ?? [];
-      if (seq.length < 2 || !starts.length) return;
-      const n = seq.length;
+    // cada perfil de tempo é um percurso à parte, só com as paragens onde
+    // essas viagens param de facto (um semidireto não serve as do meio)
+    network.forEach(([seq, , , profs], pi) => {
+      const byProfile = deps[pi] ?? [];
       const line = f.index.lines[f.index.patterns[pi][1]];
-      const g: GPattern = {
-        feed: f,
-        pi,
-        line,
-        key: f.lineKey(line),
-        stops: new Int32Array(n),
-        off: new Int32Array(n),
-        starts: new Float64Array(starts.length),
-        orig: reverse ? (k) => n - 1 - k : (k) => k,
-      };
-      if (!reverse) {
-        seq.forEach((s, k) => ((g.stops[k] = o + s), (g.off[k] = offs[k])));
-        g.starts.set(starts);
-      } else {
-        // tempo invertido: t' = −t; posições invertidas; volta a começar em 0
-        const last = offs[n - 1];
-        for (let k = 0; k < n; k++) {
-          g.stops[k] = o + seq[n - 1 - k];
-          g.off[k] = last - offs[n - 1 - k];
+      profs.forEach((prof, c) => {
+        const starts = byProfile[c] ?? [];
+        const ks = prof.flatMap((x, k) => (x === null ? [] : [k]));
+        const n = ks.length;
+        if (n < 2 || !starts.length) return;
+        const g: GPattern = {
+          feed: f,
+          pi,
+          line,
+          key: f.lineKey(line),
+          stops: new Int32Array(n),
+          off: new Int32Array(n),
+          starts: new Float64Array(starts.length),
+          orig: reverse ? (k) => ks[n - 1 - k] : (k) => ks[k],
+        };
+        if (!reverse) {
+          ks.forEach((k, i) => ((g.stops[i] = o + seq[k]), (g.off[i] = prof[k]!)));
+          g.starts.set(starts);
+        } else {
+          // tempo invertido: t' = −t; posições invertidas; volta a começar em 0
+          const last = prof[ks[n - 1]]!;
+          for (let i = 0; i < n; i++) {
+            const k = ks[n - 1 - i];
+            g.stops[i] = o + seq[k];
+            g.off[i] = last - prof[k]!;
+          }
+          g.starts.set(starts.map((x) => -(x + last)).sort((x, y) => x - y));
         }
-        g.starts.set(starts.map((s) => -(s + last)).sort((a, b) => a - b));
-      }
-      patterns.push(g);
+        patterns.push(g);
+      });
     });
   });
 
@@ -360,8 +369,8 @@ export async function exploreTimed(
       dl = { level: u.round, key: g.key, feed: g.feed, line: g.line, spans: new Map(), via: u.via, boardAt: u.boardAt };
       byLine.set(g.key, dl);
     }
-    dl.spans.set(g.pi, toOrig(u.board, u.last));
-    if (ra >= 0) (dl.reach ??= new Map()).set(g.pi, toOrig(ra, rb));
+    merge(dl.spans, g.pi, toOrig(u.board, u.last));
+    if (ra >= 0) merge((dl.reach ??= new Map()), g.pi, toOrig(ra, rb));
     dl.boardAt = Math.min(dl.boardAt ?? INF, u.boardAt);
   }
 
@@ -371,6 +380,12 @@ export async function exploreTimed(
     stops.push({ feed: net.stopFeed[s], stop: net.stopIdx[s], level: bestRound[s], dur: bestDur[s] });
   }
   return { lines: [...byLine.values()], stops };
+}
+
+/** junta troços do mesmo padrão vindos de perfis diferentes */
+function merge(m: Map<number, [number, number]>, pi: number, [a, b]: [number, number]) {
+  const cur = m.get(pi);
+  m.set(pi, cur ? [Math.min(cur[0], a), Math.max(cur[1], b)] : [a, b]);
 }
 
 /** de onde se vem quando se embarca na paragem s depois da ronda r */
