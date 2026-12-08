@@ -1,0 +1,45 @@
+# Daqui
+
+> **Daqui, para onde vou?**
+> Escolhe um ponto em Lisboa, define um raio e vê no mapa todas as linhas de transporte público que passam por ali — com o percurso completo de cada uma — e até onde chegas de carro, bicicleta ou trotinete.
+
+**Estado:** 🚧 início do projeto, ainda sem código utilizável.
+
+## A ideia
+
+1. Clicas num ponto do mapa (ou pesquisas uma morada).
+2. Escolhes um raio: 200 m, 500 m, 1 km…
+3. O Daqui mostra:
+   - **Transporte público** — as paragens dentro do raio, as linhas que lá passam e o **traçado inteiro** de cada linha pelas ruas, mesmo que comece a 20 km dali.
+   - **Carro / bicicleta / trotinete** — isócronas: a área alcançável em 10, 20, 30 minutos.
+
+Não é um planeador de viagens de A para B (para isso há o Google, Moovit, Citymapper). É uma ferramenta para **explorar o que está ligado a um sítio**.
+
+## Âmbito
+
+Por agora, apenas:
+
+- **Lisboa** (cidade)
+- **Área Metropolitana de Lisboa** servida pela Carris Metropolitana
+
+## Como funciona (planeado)
+
+```
+GTFS oficiais ──► pré-processamento ──► GeoJSON compacto ──► mapa no browser
+(Carris Metropolitana,  (paragens, linhas,      (por operador)       (MapLibre)
+ Carris, Metro, CP…)     shapes simplificados)
+                                                                         ▲
+OpenRouteService (isócronas carro/bicicleta) ────────────────────────────┘
+```
+
+- `stops.txt` → paragens dentro do raio
+- `stop_times.txt` + `trips.txt` → que linhas servem essas paragens
+- `shapes.txt` → o traçado real de cada linha
+
+Ver [docs/ROADMAP.md](docs/ROADMAP.md) para as fases e [DATA_SOURCES.md](DATA_SOURCES.md) para as fontes de dados.
+
+## Licença
+
+Código sob [GNU AGPL-3.0](LICENSE): podes usar, estudar, modificar e partilhar. Se distribuíres ou disponibilizares uma versão modificada (incluindo como serviço online), tens de publicar o código-fonte sob a mesma licença.
+
+Os dados de transportes e mapas pertencem às respetivas entidades e têm licenças próprias — ver [DATA_SOURCES.md](DATA_SOURCES.md).

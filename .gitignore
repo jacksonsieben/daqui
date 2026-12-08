@@ -1,0 +1,14 @@
+# Dados descarregados / gerados
+data/raw/
+data/build/
+*.zip
+
+# Dependências e builds
+node_modules/
+dist/
+.venv/
+__pycache__/
+
+# Ambiente
+.env
+.DS_Store
