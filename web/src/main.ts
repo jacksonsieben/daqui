@@ -6,7 +6,19 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "./style.css";
 
-import { MODES, Network, type Feed, type Line, type NearbyLine } from "./data";
+import { MODES, Network, type Feed, type Line, type NearbyLine, type NearbyStop } from "./data";
+import {
+  DAYS,
+  describe,
+  evaluate,
+  filterActive,
+  formatClock,
+  parseClock,
+  type Day,
+  type Direction,
+  type PatternResult,
+  type TimeFilter,
+} from "./filters";
 import { circle, type LngLat } from "./geo";
 import { searchPlaces, type Place } from "./search";
 import { MINUTES, PROFILES, QuotaError, isochrones, isochronesAvailable, type Profile } from "./isochrones";
@@ -22,6 +34,11 @@ interface State {
   modes: Set<number>;
   /** isócronas: perfil ativo ou null */
   reach: Profile | null;
+  /** filtros de tempo */
+  dir: Direction;
+  day: Day;
+  window: [number, number] | null;
+  duration: [number, number] | null;
   focus: string | null;
   hover: string | null;
 }
@@ -36,6 +53,13 @@ const searchForm = $<HTMLFormElement>("#search");
 const searchInput = $<HTMLInputElement>("#search-input");
 const searchResults = $<HTMLUListElement>("#search-results");
 const reachEl = $("#reach");
+const filtersEl = $<HTMLDetailsElement>("#filters");
+const winOn = $<HTMLInputElement>("#win-on");
+const winFrom = $<HTMLInputElement>("#win-from");
+const winTo = $<HTMLInputElement>("#win-to");
+const durOn = $<HTMLInputElement>("#dur-on");
+const durMin = $<HTMLInputElement>("#dur-min");
+const durMax = $<HTMLInputElement>("#dur-max");
 const profilesEl = $("#profiles");
 const reachStatus = $("#reach-status");
 
@@ -45,6 +69,10 @@ const state: State = {
   radius: DEFAULT.r,
   modes: new Set(Object.keys(MODES).map(Number)),
   reach: null,
+  dir: "out",
+  day: todayType(),
+  window: null,
+  duration: null,
   focus: null,
   hover: null,
   ...readHash(),
@@ -116,6 +144,20 @@ function onMapAndData() {
 }
 
 renderProfiles();
+renderFilters();
+for (const b of filtersEl.querySelectorAll<HTMLButtonElement>("[data-dir]"))
+  b.addEventListener("click", () => {
+    state.dir = b.dataset.dir as Direction;
+    renderFilters();
+    update();
+  });
+for (const b of filtersEl.querySelectorAll<HTMLButtonElement>("[data-day]"))
+  b.addEventListener("click", () => {
+    state.day = b.dataset.day as Day;
+    renderFilters();
+    update();
+  });
+for (const el of [winOn, winFrom, winTo, durOn, durMin, durMax]) el.addEventListener("change", readFilterInputs);
 radiusInput.value = String(state.radius);
 radiusInput.addEventListener("input", () => {
   state.radius = Number(radiusInput.value);
@@ -156,6 +198,7 @@ window.addEventListener("hashchange", () => {
   fitNext = true;
   renderModes();
   renderProfiles();
+  renderFilters();
   update();
   void updateIsochrones();
 });
@@ -256,27 +299,63 @@ function toggleMode(mode: number) {
 
 /** #lat,lon,raio[,modos] — modos só quando não são todos, ex. "13" = metro + autocarro */
 /**
- * #lat,lon,raio[,modos][,alcance]
- *   modos: só quando não são todos, ex. "13" = metro + autocarro
- *   alcance: walk | bike | ebike | car
- * ex.: #38.74180,-9.16660,500  ·  #38.74180,-9.16660,500,0  ·  #38.74180,-9.16660,500,,bike
+ * Estado no URL: #lat,lon,raio&chave=valor…
+ *   m=13          modos (só quando não são todos; ex.: metro + autocarro)
+ *   a=bike        alcance (walk | bike | ebike | car)
+ *   s=in          sentido dos filtros de tempo (por omissão "out", sair)
+ *   dia=s         tipo de dia (u | s | d)
+ *   h=480-540     janela horária em minutos (08:00–09:00)
+ *   dur=20-50     duração da viagem em minutos
+ * Também lê o formato antigo #lat,lon,raio[,modos][,alcance].
  */
 function readHash(): Partial<State> | null {
-  const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)(?:,(\d+))?(?:,(\d*))?(?:,([a-z]+))?/);
+  const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)(?:,(\d+))?(.*)$/);
   if (!m) return null;
   const h: Partial<State> = { lat: Number(m[1]), lon: Number(m[2]), radius: m[3] ? Number(m[3]) : DEFAULT.r };
-  h.modes = m[4] ? new Set([...m[4]].map(Number)) : new Set(Object.keys(MODES).map(Number));
-  h.reach = m[5] && m[5] in PROFILES && isochronesAvailable ? (m[5] as Profile) : null;
+  const rest = m[4];
+  let modes = "";
+  let reach = "";
+  const old = rest.match(/^,(\d*)(?:,([a-z]+))?$/);
+  if (old) [modes, reach] = [old[1], old[2] ?? ""];
+  const q = new URLSearchParams(rest.startsWith("&") ? rest.slice(1) : "");
+  modes = q.get("m") ?? modes;
+  reach = q.get("a") ?? reach;
+  h.modes = modes ? new Set([...modes].map(Number)) : new Set(Object.keys(MODES).map(Number));
+  h.reach = reach in PROFILES && isochronesAvailable ? (reach as Profile) : null;
+  h.dir = q.get("s") === "in" ? "in" : "out";
+  const day = q.get("dia");
+  h.day = day && day in DAYS ? (day as Day) : todayType();
+  h.window = pair(q.get("h"));
+  h.duration = pair(q.get("dur"));
   return h;
+}
+
+function pair(v: string | null): [number, number] | null {
+  const m = v?.match(/^(\d+)-(\d+)$/);
+  return m ? [Number(m[1]), Number(m[2])] : null;
 }
 
 function writeHash() {
   const available = network?.modes() ?? [];
-  const all = available.every((m) => state.modes.has(m));
-  let modes = all ? "" : `,${[...state.modes].filter((m) => available.includes(m)).sort().join("")}`;
-  if (state.reach) modes = `${modes || ","},${state.reach}`;
-  const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}${modes}`;
+  const q = new URLSearchParams();
+  if (!available.every((m) => state.modes.has(m)))
+    q.set("m", [...state.modes].filter((m) => available.includes(m)).sort().join(""));
+  if (state.reach) q.set("a", state.reach);
+  if (filterActive(timeFilter())) {
+    if (state.dir === "in") q.set("s", "in");
+    if (state.day !== todayType()) q.set("dia", state.day);
+    if (state.window) q.set("h", state.window.join("-"));
+    if (state.duration) q.set("dur", state.duration.join("-"));
+  }
+  const params = q.toString();
+  const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}${params ? `&${params}` : ""}`;
   if (location.hash !== h) history.replaceState(null, "", h);
+}
+
+/** tipo de dia de hoje (sem feriados) */
+function todayType(): Day {
+  const wd = new Date().getDay();
+  return wd === 0 ? "d" : wd === 6 ? "s" : "u";
 }
 
 // ---------------------------------------------------------------- render
@@ -295,11 +374,25 @@ async function update() {
   nearbyLines = network.linesAt(nearby, state.modes);
   if (state.focus && !nearbyLines.some((n) => n.key === state.focus)) state.focus = null;
 
+  const token = ++renderToken;
+  const tf = timeFilter();
+  const filtering = filterActive(tf);
+  if (filtering) {
+    summaryEl.textContent = "A filtrar horários…";
+    nearbyLines = await applyTimeFilter(nearbyLines, nearby, tf);
+    if (token !== renderToken) return;
+  }
+
   summaryEl.innerHTML = nearby.length
-    ? `<strong>${nearby.length}</strong> paragens · <strong>${nearbyLines.length}</strong> linhas`
+    ? `<strong>${nearby.length}</strong> paragens · <strong>${nearbyLines.length}</strong> linhas${
+        filtering ? ` <small>· ${esc(filterSummary(tf))}</small>` : ""
+      }`
     : state.modes.size === 0
       ? "Escolhe pelo menos um modo de transporte."
       : "Nenhuma paragem neste raio.<br><small>Aumenta o raio ou escolhe outro ponto.</small>";
+  if (filtering && nearby.length && !nearbyLines.length) {
+    summaryEl.innerHTML += "<br><small>Nenhuma linha cumpre os filtros de tempo.</small>";
+  }
   renderList();
   if (!mapReady) return;
 
@@ -308,14 +401,23 @@ async function update() {
     features: nearby.map(({ feed, stop }) => point(stop[3], stop[2], { feed: feed.id, id: stop[0] })),
   });
 
-  // traçados: carregados por linha, só quando precisos
-  const token = ++renderToken;
+  // traçados: carregados por linha, só quando precisos. Com filtro de
+  // duração desenha-se só o troço alcançável (e, mais fino, o caminho até lá).
   const features: GeoJSON.Feature[] = [];
   await Promise.all(
-    nearbyLines.flatMap(({ key, feed, line, patterns }) =>
+    nearbyLines.flatMap(({ key, feed, line, patterns, results }) =>
       patterns.map(async ([patternId]) => {
         const coords = await feed.shape(line, patternId);
-        if (coords) features.push(lineFeature(coords, { key, color: line.color, w: lineWeight(line) }));
+        if (!coords) return;
+        const props = { key, color: line.color, w: lineWeight(line), o: 1 };
+        const r = results?.get(patternId);
+        if (r?.reach) {
+          if (r.ride && r.ride[0] !== r.ride[1])
+            features.push(lineFeature(slice(coords, r.ride), { ...props, w: props.w * 0.5, o: 0.5 }));
+          features.push(lineFeature(slice(coords, r.reach), props));
+        } else {
+          features.push(lineFeature(coords, props));
+        }
       }),
     ),
   );
@@ -329,6 +431,95 @@ async function update() {
     fitNext = false;
     fitFeatures(features);
   }
+}
+
+/** Aplica horário/duração às linhas do raio; as que não passam saem. */
+async function applyTimeFilter(lines: NearbyLine[], nearby: NearbyStop[], tf: TimeFilter): Promise<NearbyLine[]> {
+  const near = new Map<string, Map<string, number>>();
+  for (const { feed, stop, distance } of nearby) {
+    if (!near.has(feed.id)) near.set(feed.id, new Map());
+    near.get(feed.id)!.set(stop[0], distance);
+  }
+  const out = await Promise.all(
+    lines.map(async (n) => {
+      const times = await n.feed.times(n.line);
+      const results = new Map<string, PatternResult>();
+      for (const [pid] of n.patterns) {
+        const r = evaluate(times[pid], near.get(n.feed.id)!, tf);
+        if (r) results.set(pid, r);
+      }
+      if (!results.size) return null;
+      // frequência de um sentido: soma das variantes de cada sentido, o maior
+      const byDir = new Map<number, number>();
+      for (const [pid, , , dir] of n.patterns)
+        if (results.has(pid)) byDir.set(dir, (byDir.get(dir) ?? 0) + results.get(pid)!.trips);
+      const trips = Math.max(...byDir.values());
+      return {
+        ...n,
+        patterns: n.patterns.filter((p) => results.has(p[0])),
+        results,
+        info: describe(trips, tf),
+      } satisfies NearbyLine;
+    }),
+  );
+  return out.filter((n): n is NonNullable<typeof n> => n !== null);
+}
+
+function slice(coords: LngLat[], [a, b]: [number, number]): LngLat[] {
+  const part = coords.slice(Math.min(a, b), Math.max(a, b) + 1);
+  return part.length > 1 ? part : coords.slice(Math.max(0, a - 1), a + 1);
+}
+
+function timeFilter(): TimeFilter {
+  return { dir: state.dir, day: state.day, window: state.window, duration: state.duration };
+}
+
+function filterSummary(tf: TimeFilter): string {
+  const parts = [DAYS[tf.day]];
+  if (tf.window) parts.push(`${tf.dir === "out" ? "a sair" : "a chegar"} ${formatClock(tf.window[0])}–${formatClock(tf.window[1])}`);
+  if (tf.duration) parts.push(`${tf.duration[0]}–${tf.duration[1]} min de viagem`);
+  return parts.join(", ");
+}
+
+function renderFilters() {
+  const tf = timeFilter();
+  for (const b of filtersEl.querySelectorAll<HTMLButtonElement>("[data-dir]"))
+    b.setAttribute("aria-pressed", String(b.dataset.dir === tf.dir));
+  for (const b of filtersEl.querySelectorAll<HTMLButtonElement>("[data-day]"))
+    b.setAttribute("aria-pressed", String(b.dataset.day === tf.day));
+  winOn.checked = !!tf.window;
+  durOn.checked = !!tf.duration;
+  if (tf.window) {
+    winFrom.value = clockInput(tf.window[0]);
+    winTo.value = clockInput(tf.window[1]);
+  }
+  if (tf.duration) {
+    durMin.value = String(tf.duration[0]);
+    durMax.value = String(tf.duration[1]);
+  }
+  winFrom.disabled = winTo.disabled = !tf.window;
+  durMin.disabled = durMax.disabled = !tf.duration;
+  const active = filterActive(tf);
+  filtersEl.classList.toggle("active", active);
+  if (active) filtersEl.open = true;
+  $("#filters-badge").textContent = active ? "ativos" : "";
+}
+
+function readFilterInputs() {
+  const a = parseClock(winFrom.value);
+  const b = parseClock(winTo.value);
+  state.window = winOn.checked && a !== null && b !== null ? [a, b] : null;
+  let lo = Math.max(0, Number(durMin.value) || 0);
+  let hi = Math.max(0, Number(durMax.value) || 0);
+  if (lo > hi) [lo, hi] = [hi, lo];
+  state.duration = durOn.checked && hi > 0 ? [lo, hi] : null;
+  renderFilters();
+  update();
+}
+
+function clockInput(min: number): string {
+  const m = ((min % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
 function renderModes() {
@@ -408,7 +599,7 @@ async function updateIsochrones(fit = false) {
 
 function renderList() {
   linesEl.replaceChildren(
-    ...nearbyLines.map(({ key, feed, line, patterns, nearest }) => {
+    ...nearbyLines.map(({ key, feed, line, patterns, nearest, info }) => {
       const li = document.createElement("li");
       li.dataset.key = key;
       li.classList.toggle("focus", state.focus === key);
@@ -421,7 +612,7 @@ function renderList() {
           <div class="name">${esc(name)}</div>
           <div class="meta">${esc(feed.index.name)} · a ${formatDistance(nearest)}${
             heads.length ? ` · ${heads.map((h) => `→ ${esc(h)}`).join(" · ")}` : ""
-          }</div>
+          }</div>${info ? `<div class="meta when">${esc(info)}</div>` : ""}
         </div>`;
       li.addEventListener("click", () => setFocus(key));
       li.addEventListener("mouseenter", () => setHover(key));
@@ -453,11 +644,15 @@ function applyLineStyles() {
   map.setPaintProperty(
     "routes",
     "line-opacity",
-    focus
-      ? ["case", ["==", ["get", "key"], focus], 1, 0.12]
-      : hover
-        ? ["case", ["==", ["get", "key"], hover], 1, 0.35]
-        : 0.85,
+    [
+      "*",
+      ["get", "o"],
+      focus
+        ? ["case", ["==", ["get", "key"], focus], 1, 0.12]
+        : hover
+          ? ["case", ["==", ["get", "key"], hover], 1, 0.35]
+          : 0.85,
+    ],
   );
   map.setPaintProperty("routes-casing", "line-opacity", focus || hover ? 0.3 : 0.9);
   map.setFilter("routes-hl", ["==", ["get", "key"], hover ?? focus ?? ""]);

@@ -197,6 +197,76 @@ h1 {
   margin-left: 0;
 }
 
+.filters {
+  padding: 0 16px 8px;
+}
+
+.filters summary {
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.filters-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bg);
+  background: var(--fg);
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin-left: 4px;
+}
+
+.filters-badge:empty {
+  display: none;
+}
+
+.filters-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.filters-body .modes {
+  margin-top: 0;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.filter-row input[type="time"],
+.filter-row input[type="number"] {
+  font: inherit;
+  font-size: 13px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.filter-row input[type="number"] {
+  width: 56px;
+}
+
+.filter-row input:disabled {
+  opacity: 0.5;
+}
+
+.filters-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.meta.when {
+  color: var(--fg);
+}
+
 .summary {
   padding: 8px 16px 12px;
   font-size: 14px;

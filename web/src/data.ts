@@ -1,3 +1,4 @@
+import type { PatternResult, PatternTimes } from "./filters";
 import { decodePolyline, distance, type LngLat } from "./geo";
 
 export interface Line {
@@ -22,6 +23,8 @@ export interface FeedIndex {
   attribution: string;
   website: string | null;
   feedVersion: string | null;
+  /** data representativa de cada tipo de dia nos horários */
+  days?: Record<string, string>;
   generatedAt: string;
   lines: Line[];
   patterns: Pattern[];
@@ -43,6 +46,9 @@ export interface NearbyLine {
   patterns: Pattern[];
   /** distância da paragem mais próxima desta linha */
   nearest: number;
+  /** com filtros de tempo: resultado por padrão e resumo para a lista */
+  results?: Map<string, PatternResult>;
+  info?: string;
 }
 
 export const MODES: Record<number, string> = {
@@ -61,6 +67,7 @@ const base = import.meta.env.BASE_URL;
 
 export class Feed {
   private shapeCache = new Map<string, Promise<Record<string, string>>>();
+  private timesCache = new Map<string, Promise<Record<string, PatternTimes>>>();
 
   private constructor(public readonly index: FeedIndex) {}
 
@@ -99,6 +106,16 @@ export class Feed {
     const seen = new Set<number>();
     for (const pi of stop[4]) seen.add(this.index.patterns[pi][1]);
     return [...seen].map((li) => this.index.lines[li]);
+  }
+
+  /** horários de todos os padrões de uma linha (carregados por linha, como os traçados) */
+  times(line: Line): Promise<Record<string, PatternTimes>> {
+    let p = this.timesCache.get(line.file);
+    if (!p) {
+      p = fetch(`${base}data/${this.id}/times/${line.file}.json`).then((r) => (r.ok ? r.json() : {}));
+      this.timesCache.set(line.file, p);
+    }
+    return p;
   }
 
   async shape(line: Line, patternId: string): Promise<LngLat[] | null> {

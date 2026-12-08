@@ -15,6 +15,14 @@ Saída em web/public/data/:
   <feed>/shapes/<line.file>.json
     { patternId: encodedPolyline }   (polyline Google, precisão 5)
 
+  <feed>/times/<line.file>.json
+    { patternId: {
+        "s": [[stopId, minutos desde a 1.ª paragem, índice do vértice no traçado], ...],
+        "d": {"u": [partidas], "s": [...], "d": [...]}   (minutos desde 00:00, 1.ª paragem)
+    } }
+    Os tempos entre paragens são os da viagem representativa: aproximação, as
+    viagens em hora de ponta podem demorar mais.
+
 Um *padrão* é um percurso de uma linha (sentido/variante). Guardamos só que
 padrões param em que paragens e o traçado de cada um; os horários são
 descartados.
@@ -29,7 +37,7 @@ import argparse
 import csv as _csv
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import duckdb
@@ -37,6 +45,7 @@ from shapely import LineString
 
 from . import FEEDS, OUT_DIR, RAW_DIR, basic_route_type
 from .polyline import encode
+from .timetable import active_services, representative_dates, snap_stops
 
 # ~5 m em graus; suficiente para desenhar a linha pelas ruas
 SIMPLIFY_TOLERANCE = 0.00005
@@ -103,7 +112,10 @@ def build(feed_id: str) -> dict:
     print(f"[{feed_id}] a ler stop_times")
     db.execute(f"""
         create table st as
-        select st.trip_id, st.stop_id, cast(st.stop_sequence as integer) as seq
+        select st.trip_id, st.stop_id, cast(st.stop_sequence as integer) as seq,
+               -- minutos desde as 00:00 (pode passar de 1440 depois da meia-noite)
+               cast(split_part(coalesce(nullif(st.departure_time, ''), st.arrival_time), ':', 1) as integer) * 60
+             + cast(split_part(coalesce(nullif(st.departure_time, ''), st.arrival_time), ':', 2) as integer) as t
         from {csv(src / 'stop_times.txt')} st
         semi join trips t on t.trip_id = st.trip_id
     """)
@@ -138,13 +150,28 @@ def build(feed_id: str) -> dict:
     """)
 
     # Sequência de paragens da viagem representativa (destino + traçado de recurso)
-    rep_stops: dict[str, list[tuple[str, float, float]]] = {}
-    for pattern_id, name, lat, lon in db.execute("""
-        select r.pattern_id, s.name, s.lat, s.lon
+    rep_stops: dict[str, list[tuple[str, float, float, str, int]]] = {}
+    for pattern_id, name, lat, lon, stop_id, t in db.execute("""
+        select r.pattern_id, s.name, s.lat, s.lon, s.stop_id, st.t
         from rep r join st using (trip_id) join stops s using (stop_id)
         order by r.pattern_id, st.seq
     """).fetchall():
-        rep_stops.setdefault(pattern_id, []).append((name, lat, lon))
+        rep_stops.setdefault(pattern_id, []).append((name, lat, lon, stop_id, t))
+
+    # Partidas (hora na 1.ª paragem) de cada padrão, por tipo de dia
+    days = representative_dates(date.today())
+    services = active_services(src, days)
+    departures: dict[str, dict[str, list[int]]] = {}
+    for pattern_id, service_id, start in db.execute("""
+        select t.pattern_id, any_value(tr.service_id), min(st.t)
+        from st
+        join trips t using (trip_id)
+        join (select trip_id, service_id from {trips_csv}) tr using (trip_id)
+        group by t.pattern_id, st.trip_id
+    """.replace("{trips_csv}", csv(src / "trips.txt"))).fetchall():
+        for day, active in services.items():
+            if service_id in active:
+                departures.setdefault(pattern_id, {}).setdefault(day, []).append(start)
 
     lines = db.execute("""
         select line_id,
@@ -186,16 +213,20 @@ def build(feed_id: str) -> dict:
 
     # Limpa os ficheiros antigos mas mantém as pastas: apagar a pasta faz o
     # servidor do Vite que esteja a correr deixar de servir os novos ficheiros.
-    (out / "shapes").mkdir(parents=True, exist_ok=True)
-    for old in (out / "shapes").glob("*.json"):
-        old.unlink()
+    for sub in ("shapes", "times"):
+        (out / sub).mkdir(parents=True, exist_ok=True)
+        for old in (out / sub).glob("*.json"):
+            old.unlink()
+
+    print(f"[{feed_id}] a calcular horários")
 
     shapes_by_line: dict[str, dict[str, str]] = {}
+    times_by_line: dict[str, dict[str, dict]] = {}
     points_in = points_out = from_stops = 0
     for pattern_id, line_id, _, _, shape_id in patterns:
         pts = shape_points.get(shape_id) if shape_id else None
         if not pts or len(pts) < 2:
-            pts = [(lat, lon) for _, lat, lon in rep_stops.get(pattern_id, [])]
+            pts = [(r[1], r[2]) for r in rep_stops.get(pattern_id, [])]
             from_stops += 1
         if len(pts) < 2:
             continue
@@ -204,9 +235,22 @@ def build(feed_id: str) -> dict:
         points_out += len(simplified)
         shapes_by_line.setdefault(line_id, {})[pattern_id] = encode(simplified)
 
+        seq = rep_stops.get(pattern_id, [])
+        if seq:
+            t0 = seq[0][4]
+            idx = snap_stops(simplified, [(r[1], r[2]) for r in seq])
+            times_by_line.setdefault(line_id, {})[pattern_id] = {
+                "s": [[r[3], r[4] - t0, i] for r, i in zip(seq, idx)],
+                "d": {k: sorted(v) for k, v in departures.get(pattern_id, {}).items()},
+            }
+
     for line_id, shapes in shapes_by_line.items():
         (out / "shapes" / f"{safe_name(line_id)}.json").write_text(
             json.dumps(shapes, separators=(",", ":"))
+        )
+    for line_id, times in times_by_line.items():
+        (out / "times" / f"{safe_name(line_id)}.json").write_text(
+            json.dumps(times, separators=(",", ":"))
         )
 
     feed_version = None
@@ -236,6 +280,8 @@ def build(feed_id: str) -> dict:
         "attribution": cfg["attribution"],
         "website": cfg.get("website"),
         "feedVersion": feed_version,
+        # data usada para cada tipo de dia nos horários
+        "days": {k: d.isoformat() for k, d in days.items()},
         "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "lines": [
             {

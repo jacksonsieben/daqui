@@ -56,9 +56,20 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-O URL guarda o estado: `#lat,lon,raio[,modos][,alcance]` (ex.: `#38.74180,-9.16660,500`, `…,500,0` só elétricos, `…,500,,bike` com o alcance de bicicleta).
+O URL guarda o estado: `#lat,lon,raio&chave=valor…`, por exemplo
+`#38.74180,-9.16660,500&s=in&dia=s&h=480-540&dur=10-30` (chegar ao ponto num sábado
+entre 8:00 e 9:00, com viagens de 10 a 30 min).
 
-No GitHub Actions a chave vem do secret `ORS_API_KEY`; sem ele, o site publica-se sem a secção "Alcance".
+| chave | significado |
+|---|---|
+| `m` | modos, quando não são todos (`0` elétrico, `1` metro, `2` comboio, `3` autocarro, `7` ascensor) |
+| `a` | alcance: `walk`, `bike`, `ebike`, `car` |
+| `s` | sentido dos filtros de tempo: `in` (chegar aqui); por omissão sair |
+| `dia` | `u` dia útil, `s` sábado, `d` domingo |
+| `h` | janela horária em minutos desde as 00:00 (`480-540` = 8:00–9:00) |
+| `dur` | duração da viagem em minutos |
+
+No GitHub Actions a chave do alcance vem do secret `ORS_API_KEY`; sem ele, o site publica-se sem a secção "Alcance".
 
 Para acrescentar um operador, junta-o a `FEEDS` em `pipeline/daqui_pipeline/__init__.py` (com as correções que o GTFS precisar) e corre `daqui-fetch <id>` + `daqui-build`.
 

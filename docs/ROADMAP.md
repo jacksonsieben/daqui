@@ -37,15 +37,16 @@ guardar de forma compacta, por padrão:
   (útil / sábado / domingo-feriado), a partir de `calendar` / `calendar_dates`.
 Estimativa: poucos MB no total, carregados por linha, como os traçados.
 
-- [ ] **Duração da viagem (intervalo, ex.: 20–50 min)** — em cada linha, desenhar só
+- [x] **Duração da viagem (intervalo, ex.: 20–50 min)** — em cada linha, desenhar só
   o troço alcançável dentro do intervalo a partir da paragem onde se apanha;
   o resto da linha fica esbatido ou desaparece. As linhas sem nenhum troço dentro do intervalo saem da lista.
-- [ ] **Horário (intervalo, ex.: chegar entre 8:00 e 9:00, ou sair entre…)** — duas
+- [x] **Horário (intervalo, ex.: chegar entre 8:00 e 9:00, ou sair entre…)** — duas
   direções: *sair* do ponto nesse intervalo ou *chegar* ao ponto nesse intervalo.
   Conta só as viagens que passam nas paragens do raio dentro do intervalo; mostra a
   frequência (ex.: "a cada 12 min") e esconde linhas sem serviço nesse período.
-- [ ] Os dois filtros combinam: "saindo entre 8:00 e 8:30, até onde chego em 20–50 min".
-- [ ] Escolha do dia (útil / sábado / domingo) ou de uma data concreta.
+- [x] Os dois filtros combinam: "saindo entre 8:00 e 8:30, até onde chego em 20–50 min".
+- [x] Escolha do dia (útil / sábado / domingo)
+- [ ] Data concreta (feriados) e tempos por viagem em vez da viagem representativa
 
 ## Fase 5 — Profundidade (transbordos)
 

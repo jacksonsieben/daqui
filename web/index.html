@@ -33,6 +33,37 @@
           </div>
         </section>
 
+        <details id="filters" class="filters">
+          <summary>Horário e duração <span id="filters-badge" class="filters-badge"></span></summary>
+          <div class="filters-body">
+            <div class="modes" role="group" aria-label="Sentido">
+              <button type="button" class="chip" data-dir="out">Sair daqui</button>
+              <button type="button" class="chip" data-dir="in">Chegar aqui</button>
+            </div>
+            <div class="modes" role="group" aria-label="Dia">
+              <button type="button" class="chip" data-day="u">Dia útil</button>
+              <button type="button" class="chip" data-day="s">Sábado</button>
+              <button type="button" class="chip" data-day="d">Domingo</button>
+            </div>
+            <label class="filter-row">
+              <input id="win-on" type="checkbox" />
+              <span>Entre</span>
+              <input id="win-from" type="time" value="08:00" aria-label="Início do horário" />
+              <span>e</span>
+              <input id="win-to" type="time" value="09:00" aria-label="Fim do horário" />
+            </label>
+            <label class="filter-row">
+              <input id="dur-on" type="checkbox" />
+              <span>Viagem de</span>
+              <input id="dur-min" type="number" min="0" max="240" step="5" value="20" aria-label="Duração mínima" />
+              <span>a</span>
+              <input id="dur-max" type="number" min="0" max="240" step="5" value="50" aria-label="Duração máxima" />
+              <span>min</span>
+            </label>
+            <p class="filters-note">Tempos dos horários oficiais, sem transbordos nem caminhada até à paragem.</p>
+          </div>
+        </details>
+
         <section id="summary" class="summary">
           A carregar dados…
         </section>
