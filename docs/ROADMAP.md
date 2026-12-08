@@ -28,6 +28,38 @@
 - [x] Cache no browser (7 dias) para poupar a quota partilhada de 500 pedidos/dia
 - [ ] Proxy no servidor para esconder a chave e partilhar a cache entre visitantes
 
+## Fase 4 — Tempo (filtros que funcionam em conjunto)
+
+Base comum: hoje o pipeline descarta os horários. Estas fases precisam de os
+guardar de forma compacta, por padrão:
+- **tempos entre paragens** (minutos desde a primeira paragem, mediana das viagens);
+- **partidas** de cada padrão (hora de início de cada viagem) por tipo de dia
+  (útil / sábado / domingo-feriado), a partir de `calendar` / `calendar_dates`.
+Estimativa: poucos MB no total, carregados por linha, como os traçados.
+
+- [ ] **Duração da viagem (intervalo, ex.: 20–50 min)** — em cada linha, desenhar só
+  o troço alcançável dentro do intervalo a partir da paragem onde se apanha;
+  o resto da linha fica esbatido ou desaparece. As linhas sem nenhum troço dentro do intervalo saem da lista.
+- [ ] **Horário (intervalo, ex.: chegar entre 8:00 e 9:00, ou sair entre…)** — duas
+  direções: *sair* do ponto nesse intervalo ou *chegar* ao ponto nesse intervalo.
+  Conta só as viagens que passam nas paragens do raio dentro do intervalo; mostra a
+  frequência (ex.: "a cada 12 min") e esconde linhas sem serviço nesse período.
+- [ ] Os dois filtros combinam: "saindo entre 8:00 e 8:30, até onde chego em 20–50 min".
+- [ ] Escolha do dia (útil / sábado / domingo) ou de uma data concreta.
+
+## Fase 5 — Profundidade (transbordos)
+
+- [ ] Escolher o número de **níveis** (1 = só linhas diretas; 2 = linhas diretas mais
+  as linhas que se apanham onde elas param; …), com limite (ex.: 3).
+- [ ] Por nível, opção **só metro/comboio** (ex.: nível 2 só com transbordo para metro/comboio).
+- [ ] Transbordo = paragens a ≤ X m a pé (ex.: 300 m), com tempo de caminhada.
+- [ ] Com os filtros da fase 4 isto passa a ser encaminhamento a sério: algoritmo
+  tipo **RAPTOR** (rondas = níveis), a correr no browser num Web Worker sobre os
+  horários compactos. Sem filtros de tempo basta uma expansão em grafo
+  paragem → linha → paragem.
+- [ ] Visual: cor ou espessura por nível; lista agrupada por nível.
+- Alternativa se o browser não chegar: OpenTripPlanner no servidor (pesado de manter).
+
 ## Ideias para depois
 - Tempo real da Carris Metropolitana (veículos a circular nas linhas mostradas)
 - Isócronas de transporte público (OpenTripPlanner)
