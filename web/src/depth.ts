@@ -53,6 +53,8 @@ export interface ReachedStop {
   level: number;
   /** com horários: minutos desde a saída do ponto (ou até chegar a ele) */
   dur?: number;
+  /** linhas que servem esta paragem dentro do tempo (chaves de linha) */
+  lines?: Set<string>;
 }
 
 /** network.json: por padrão, [paragens, minutos desde a 1.ª, vértice no
@@ -153,8 +155,12 @@ export async function explore(
       for (let k = a; k <= b; k++) {
         const idx = net[pi][0][k];
         const key = sk(dl.feed, idx);
-        if (reached.has(key)) continue;
-        const r = { feed: dl.feed, stop: idx, level };
+        const seen = reached.get(key);
+        if (seen) {
+          seen.lines!.add(dl.key);
+          continue;
+        }
+        const r = { feed: dl.feed, stop: idx, level, lines: new Set([dl.key]) };
         reached.set(key, r);
         frontier.push(r);
         viaOf.set(key, dl.key);

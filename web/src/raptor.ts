@@ -240,6 +240,7 @@ export async function exploreTimed(
   const bestDur = new Float64Array(N).fill(INF);
   const bestRound = new Int8Array(N);
   const uses = new Map<number, PatternUse>(); // padrão global → uso no nível mais baixo
+  const stopLines = new Map<number, Set<string>>(); // paragem → linhas que a servem a tempo
 
   const arr: Float64Array[] = Array.from({ length: K + 1 }, () => new Float64Array(N));
   const parent: Parent[][] = Array.from({ length: K + 1 }, () => new Array(N));
@@ -284,6 +285,11 @@ export async function exploreTimed(
           const s = g.stops[k];
           if (!Number.isNaN(trip)) {
             const t = trip + g.off[k];
+            if (t <= limit) {
+              let ls = stopLines.get(s);
+              if (!ls) stopLines.set(s, (ls = new Set()));
+              ls.add(g.key);
+            }
             if (t <= limit && t < best[s]) {
               cur[s] = best[s] = t;
               parent[r][s] = { ride: gi, board: boardK };
@@ -377,7 +383,13 @@ export async function exploreTimed(
   const stops: ReachedStop[] = [];
   for (let s = 0; s < N; s++) {
     if (bestDur[s] >= INF || bestDur[s] > dmax) continue;
-    stops.push({ feed: net.stopFeed[s], stop: net.stopIdx[s], level: bestRound[s], dur: bestDur[s] });
+    stops.push({
+      feed: net.stopFeed[s],
+      stop: net.stopIdx[s],
+      level: bestRound[s],
+      dur: bestDur[s],
+      lines: stopLines.get(s) ?? new Set(),
+    });
   }
   return { lines: [...byLine.values()], stops };
 }

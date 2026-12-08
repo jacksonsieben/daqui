@@ -21,6 +21,7 @@ import {
 } from "./filters";
 import { MAX_LEVELS, explore, loadNetwork, spanVertices, type DepthLine, type ReachedStop } from "./depth";
 import { circle, type LngLat } from "./geo";
+import { CLASSES, buildArea, type AreaResult } from "./area";
 import { MIN_TRANSFER, WALK_M_PER_MIN, exploreTimed } from "./raptor";
 import { searchPlaces, type Place } from "./search";
 import { MINUTES, PROFILES, QuotaError, isochrones, isochronesAvailable, type Profile } from "./isochrones";
@@ -45,7 +46,9 @@ interface State {
   levels: number;
   walk: number;
   railOnly: Set<number>;
-  view: "lines" | "stops";
+  view: "lines" | "stops" | "area";
+  /** vista área: metros a pé entre casa e a paragem */
+  homeWalk: number;
   focus: string | null;
   hover: string | null;
 }
@@ -70,6 +73,10 @@ const durMax = $<HTMLInputElement>("#dur-max");
 const depthEl = $<HTMLDetailsElement>("#depth");
 const walkInput = $<HTMLInputElement>("#walk");
 const walkValue = $<HTMLOutputElement>("#walk-value");
+const homeInput = $<HTMLInputElement>("#home-walk");
+const homeValue = $<HTMLOutputElement>("#home-walk-value");
+let lastArea: AreaResult | null = null;
+const AREA_COLOR = "#4F46E5";
 const profilesEl = $("#profiles");
 const reachStatus = $("#reach-status");
 
@@ -87,6 +94,7 @@ const state: State = {
   walk: 300,
   railOnly: new Set(),
   view: "lines",
+  homeWalk: 500,
   focus: null,
   hover: null,
   ...readHash(),
@@ -203,6 +211,12 @@ walkInput.addEventListener("input", () => {
   walkValue.textContent = `${state.walk} m`;
 });
 walkInput.addEventListener("change", () => update());
+homeInput.addEventListener("input", () => {
+  state.homeWalk = Number(homeInput.value);
+  homeValue.textContent = `${state.homeWalk} m`;
+});
+homeInput.addEventListener("change", () => update());
+$("#area-export").addEventListener("click", exportArea);
 radiusInput.value = String(state.radius);
 radiusInput.addEventListener("input", () => {
   state.radius = Number(radiusInput.value);
@@ -381,7 +395,8 @@ function readHash(): Partial<State> | null {
   h.levels = Math.min(MAX_LEVELS, Math.max(1, Number(q.get("n")) || 1));
   h.walk = Math.min(800, Math.max(100, Number(q.get("w")) || 300));
   h.railOnly = new Set([...(q.get("r") ?? "")].map(Number).filter((n) => n >= 2 && n <= MAX_LEVELS));
-  h.view = q.get("v") === "p" ? "stops" : "lines";
+  h.view = q.get("v") === "p" ? "stops" : q.get("v") === "a" ? "area" : "lines";
+  h.homeWalk = Math.min(1000, Math.max(200, Number(q.get("c")) || 500));
   return h;
 }
 
@@ -407,7 +422,11 @@ function writeHash() {
     if (state.walk !== 300) q.set("w", String(state.walk));
     const r = [...state.railOnly].filter((l) => l <= state.levels).sort().join("");
     if (r) q.set("r", r);
-    if (state.view === "stops") q.set("v", "p");
+  }
+  if (state.view === "stops" && state.levels > 1) q.set("v", "p");
+  if (state.view === "area") {
+    q.set("v", "a");
+    if (state.homeWalk !== 500) q.set("c", String(state.homeWalk));
   }
   const params = q.toString();
   const h = `#${state.lat.toFixed(5)},${state.lon.toFixed(5)},${state.radius}${params ? `&${params}` : ""}`;
@@ -448,8 +467,8 @@ async function update() {
   depthLines = [];
   depthStops = [];
   viaFrom.clear();
-  if (state.levels > 1 && nearbyLines.length) {
-    summaryEl.textContent = "A calcular transbordos…";
+  if ((state.levels > 1 || state.view === "area") && nearbyLines.length) {
+    summaryEl.textContent = state.levels > 1 ? "A calcular transbordos…" : "A calcular a área…";
     const common = {
       levels: state.levels,
       walk: state.walk,
@@ -472,6 +491,13 @@ async function update() {
     depthStops = res.stops;
     for (const l of depthLines) if (l.via) viaFrom.set(l.key, l.via.from);
   }
+  lastArea =
+    state.view === "area" && depthStops.length
+      ? buildArea(depthStops, {
+          walk: state.homeWalk,
+          maxDur: filtering ? (state.duration?.[1] ?? 120) : null,
+        })
+      : null;
   const perLevel = [2, 3]
     .map((lvl) => [lvl, depthLines.filter((l) => l.level === lvl).length] as const)
     .filter(([lvl]) => lvl <= state.levels)
@@ -485,7 +511,7 @@ async function update() {
         filtering && state.levels > 1 && !state.window
           ? "<br><small>Transbordos calculados com saída entre 8:00 e 9:00 (sem janela horária definida).</small>"
           : ""
-      }${
+      }${state.view === "area" ? areaSummary(filtering) : ""}${
         state.levels > 1 && state.view === "stops" && filtering
           ? `<br><small>Cor = minutos ${state.dir === "out" ? "até lá" : "desde lá"}: ${durLegend()}</small>`
           : ""
@@ -503,6 +529,7 @@ async function update() {
     type: "FeatureCollection",
     features: nearby.map(({ feed, stop }) => point(stop[3], stop[2], { feed: feed.id, id: stop[0] })),
   });
+  (map.getSource("area") as GeoJSONSource).setData(lastArea?.geojson ?? { type: "FeatureCollection", features: [] });
   (map.getSource("reached") as GeoJSONSource).setData({
     type: "FeatureCollection",
     features:
@@ -535,7 +562,7 @@ async function update() {
     ),
   );
   // níveis 2+: só o troço percorrido, mais fino e mais esbatido a cada nível
-  if (state.view === "lines")
+  if (state.view !== "stops")
     await Promise.all(
       depthLines.flatMap((dl) =>
         [...dl.spans].map(async ([pi, span]) => {
@@ -691,6 +718,46 @@ function durLegend(): string {
   return DUR_STOPS.map(([m, c]) => `<span class="swatch" style="background:${c}"></span>${m}`).join(" ") + "+ min";
 }
 
+function areaSummary(filtering: boolean): string {
+  if (!lastArea) return "<br><small>Área: nenhuma paragem alcançada.</small>";
+  const km2 = lastArea.km2.toLocaleString("pt-PT", { maximumFractionDigits: 1 });
+  const swatches = Array.from(
+    { length: CLASSES },
+    (_, c) => `<span class="swatch" style="background:${AREA_COLOR};opacity:${areaOpacity(c)}"></span>`,
+  ).join("");
+  return `<br><small>Área a ≤ ${state.homeWalk} m de uma paragem: <strong>${km2} km²</strong>${
+    lastArea.best !== null ? ` · melhor ${Math.round(lastArea.best)} min porta a porta` : ""
+  }<br>${filtering ? "menos tempo + mais linhas" : "mais linhas"} = mais escuro: ${swatches}</small>`;
+}
+
+function areaOpacity(c: number): number {
+  return 0.12 + (0.6 * c) / (CLASSES - 1);
+}
+
+function exportArea() {
+  if (!lastArea) return;
+  const data = {
+    ...lastArea.geojson,
+    daqui: {
+      url: location.href,
+      ponto: [state.lon, state.lat],
+      sentido: state.dir === "in" ? "chegar" : "sair",
+      dia: state.day,
+      janela: state.window,
+      duracao: state.duration,
+      niveis: state.levels,
+      casaParagemMetros: state.homeWalk,
+      classes: CLASSES,
+      geradoEm: new Date().toISOString(),
+    },
+  };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/geo+json" }));
+  a.download = `daqui-area-${state.lat.toFixed(3)},${state.lon.toFixed(3)}.geojson`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /** a linha e as linhas dos níveis anteriores que levam até ela */
 function viaChain(key: string): string[] {
   const out = [key];
@@ -712,13 +779,18 @@ function renderDepth() {
   }
   walkInput.value = String(state.walk);
   walkValue.textContent = `${state.walk} m`;
-  const active = state.levels > 1;
+  homeInput.value = String(state.homeWalk);
+  homeValue.textContent = `${state.homeWalk} m`;
+  $("#area-controls").hidden = state.view !== "area";
+  const active = state.levels > 1 || state.view === "area";
   $("#depth-note").textContent = filterActive(timeFilter())
     ? `Com horários: transbordo que chega mais cedo, a pé a ${String(WALK_M_PER_MIN * 0.06).replace(".", ",")} km/h e ${MIN_TRANSFER} min mínimo para mudar.`
     : "Sem horários: mostra que linhas se ligam a quê. Ativa um filtro de horário ou duração para contar esperas e tempos.";
   depthEl.classList.toggle("active", active);
   if (active) depthEl.open = true;
-  $("#depth-badge").textContent = active ? `${state.levels} níveis` : "";
+  $("#depth-badge").textContent = active
+    ? [state.levels > 1 ? `${state.levels} níveis` : "", state.view === "area" ? "área" : ""].filter(Boolean).join(" · ")
+    : "";
 }
 
 function renderModes() {
@@ -936,7 +1008,7 @@ function showStopPopup(feedId: string, stopId: string) {
 
 function addLayers() {
   const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-  for (const id of ["iso", "radius", "all-stops", "reached", "near-stops", "routes"]) {
+  for (const id of ["iso", "radius", "area", "all-stops", "reached", "near-stops", "routes"]) {
     map.addSource(id, { type: "geojson", data: empty });
   }
 
@@ -982,6 +1054,16 @@ function addLayers() {
     source: "all-stops",
     minzoom: 14,
     paint: { "circle-radius": 2.5, "circle-color": "#999", "circle-opacity": 0.6 },
+  });
+  map.addLayer({
+    id: "area",
+    type: "fill",
+    source: "area",
+    paint: {
+      "fill-color": AREA_COLOR,
+      "fill-opacity": ["interpolate", ["linear"], ["get", "c"], 0, areaOpacity(0), CLASSES - 1, areaOpacity(CLASSES - 1)],
+      "fill-antialias": false,
+    },
   });
   map.addLayer({
     id: "routes-casing",

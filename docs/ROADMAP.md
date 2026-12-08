@@ -72,3 +72,14 @@ Estimativa: poucos MB no total, carregados por linha, como os traçados.
 - Tempo real da Carris Metropolitana (veículos a circular nas linhas mostradas)
 - Isócronas de transporte público (OpenTripPlanner)
 - Usar o Daqui como biblioteca noutros projetos
+
+## Fase 6 — Área para viver
+
+Base para outros projetos (ex.: procura de casa): transformar a teia de
+transportes numa área.
+
+- [x] Vista **área**: grelha de ~100 m a ≤ X m (200–1000, 500 por omissão) das paragens alcançadas
+- [x] Mais escuro = menos tempo porta a porta (com horários) + mais linhas diferentes
+- [x] Exportar a área em GeoJSON (retângulos com classe, minutos e n.º de linhas + parâmetros da consulta)
+- [ ] Distância a pé pela rede de ruas em vez de linha reta
+

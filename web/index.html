@@ -88,6 +88,15 @@
             <div class="modes" role="group" aria-label="Ver">
               <button type="button" class="chip" data-view="lines">Ver linhas</button>
               <button type="button" class="chip" data-view="stops">Ver paragens</button>
+              <button type="button" class="chip" data-view="area">Ver área</button>
+            </div>
+            <div id="area-controls" hidden>
+              <label class="filter-row">
+                <span>Casa a ≤</span>
+                <input id="home-walk" type="range" min="200" max="1000" step="50" value="500" aria-label="Distância máxima entre casa e a paragem" />
+                <output id="home-walk-value">500 m</output>
+              </label>
+              <button id="area-export" type="button" class="chip">Exportar área (GeoJSON)</button>
             </div>
             <p id="depth-note" class="filters-note"></p>
           </div>
