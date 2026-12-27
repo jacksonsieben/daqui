@@ -3,8 +3,17 @@
 > **Daqui, para onde vou?**
 > Escolhe um ponto em Lisboa, define um raio e vê no mapa todas as linhas de transporte público que passam por ali — com o percurso completo de cada uma — e até onde chegas de carro, bicicleta ou trotinete.
 
-**Estado:** 🚧 em desenvolvimento — **https://daqui.jacksonsieben.com**
+**Ao vivo em https://daqui.jacksonsieben.com** · em desenvolvimento ativo
 Transporte público: Carris Metropolitana, Carris, Metro, Fertagus e CP. Alcance a pé, de bicicleta, trotinete e carro (isócronas).
+
+![Daqui: um ponto em Lisboa com raio de 500 m, as 21 linhas que lá passam e o traçado completo de cada uma](docs/img/screenshot.png)
+
+> **In English:** pick a point in Lisbon and a radius, and Daqui shows the stops
+> inside it, every public transport line that serves them drawn along its full
+> route, and how far you get in 10, 20 or 30 minutes on foot, by bike or by car.
+> You can filter by day, time window and trip length, and follow transfers.
+> Built from the official GTFS feeds of Carris Metropolitana, Carris, Metro,
+> Fertagus and CP; runs as a static site with MapLibre. Lisbon metropolitan area only.
 
 ## A ideia
 
